@@ -40,7 +40,7 @@
 <div class="stage">
   <canvas id="screen" width="256" height="224"></canvas>
 </div>
-<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定 [I/Tab] インベントリ（ドアは正面で前進すると開く／光るパッド=HP回復）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定 [X] 戻る ／ ATTACK=攻撃 TALK=交渉(説得/威嚇/ワイロ/贈り物・性格で効果が変わる) SCAN=解析(性格が分かる) ITEM=道具 GUARD=防御 FLEE=逃走</div>
+<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定 [I/Tab] インベントリ（ドアは正面で前進すると開く／光るパッド=HP回復）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定（文字送り中に押すと全文表示） [X] 戻る ／ こうげき・じゅう(銃: ダンヤクを消費。ガード無視/全体/足止め/ため中断)・こうしょう・かいせき・どうぐ(スモーク/フラッシュ/バリア等)・ぼうぎょ・にげる</div>
 <div class="loaders">
   <label>壁画像<input type="file" accept="image/*" data-key="wall"></label>
   <label>床画像<input type="file" accept="image/*" data-key="floor"></label>
@@ -163,7 +163,7 @@ const TEXTURE_FILES = {
 
 const exploredAll = FLOORS.map(m => m.map(r => r.map(() => false)));
 let explored = exploredAll[0];
-let player = { x: START[0][0], y: START[0][1], dir: 2, steps: 0, poison: 0, hp: 30, maxHp: 30, baseMax: 30, atk: 6, inv: { pack: 2, detox: 1 }, equip: { weapon: 'pipe', armor: null, acc: null }, lv: 1, exp: 0, gold: 0 };
+let player = { x: START[0][0], y: START[0][1], dir: 2, steps: 0, poison: 0, hp: 30, maxHp: 30, baseMax: 30, atk: 6, inv: { pack: 2, detox: 1, mag: 1, smoke: 1 }, equip: { weapon: 'pipe', armor: null, acc: null, gun: 'pistol' }, lv: 1, exp: 0, gold: 0, ammo: 12 };
 let battle = null, stepsSince = 0;
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 let message = 'ゾーン1 ガードシタ スラムガイ。 かいだんを さがして おりよう。';
@@ -422,6 +422,11 @@ function drawMinimap() {
   ctx.fillStyle = '#ffff00'; ctx.fillRect(px + DIRS[player.dir][0] * 2, py + DIRS[player.dir][1] * 2, 1, 1);
 }
 
+const TW_MS = 32, tw = { text: null, start: 0, last: 0 };
+const msgLines = () => wrapText(message, 28).slice(0, 5);
+const twTyping = () => battle && battle.phase === 'msg';
+const twDone = () => !twTyping() || (performance.now() - tw.start) / TW_MS >= msgLines().join('').length;
+const twFinish = () => { tw.start = -1e9; };
 function drawUI() {
   drawWindow(STAT.x, STAT.y, STAT.w, STAT.h);
   drawText(`LV${player.lv} Z${curFloor + 1}`, STAT.x + 6, STAT.y + 6);
@@ -433,7 +438,11 @@ function drawUI() {
   if (battle) drawBattleMenu(); else drawMinimap();
 
   drawWindow(MSG.x, MSG.y, MSG.w, MSG.h);
-  wrapText(message, 28).slice(0, 5).forEach((ln, i) => drawText(ln, MSG.x + 8, MSG.y + 8 + i * 11));
+  if (tw.text !== message) { tw.text = message; tw.start = performance.now(); tw.last = 0; }
+  let left = twTyping() ? Math.floor((performance.now() - tw.start) / TW_MS) : 1e9;
+  if (twTyping() && left !== tw.last) { tw.last = left; if (left % 3 === 0 && left < 400) sfx('type'); }
+  msgLines().forEach((ln, i) => { drawText(ln.slice(0, Math.max(0, left)), MSG.x + 8, MSG.y + 8 + i * 11); left -= ln.length; });
+  if (twTyping() && twDone() && Math.floor(performance.now() / 400) % 2 === 0) { ctx.fillStyle = '#fff'; for (let r = 0; r < 4; r++) ctx.fillRect(MSG.x + MSG.w - 14 + r, MSG.y + MSG.h - 10 + r, 7 - 2 * r, 1); }
 }
 
 function drawAll(fx, fy, ang) {
@@ -580,12 +589,26 @@ const ITEMS = {
   blade: { n: 'ブレード', k: 'weapon', atk: 6 }, plasma: { n: 'プラズマカッター', k: 'weapon', atk: 10 },
   jacket: { n: 'ジャケット', k: 'armor', def: 1 }, vest: { n: 'ぼうだんベスト', k: 'armor', def: 2 },
   coat:  { n: 'ナノコート', k: 'armor', def: 4 }, plate: { n: 'フルアーマー', k: 'armor', def: 7 },
-  visor: { n: 'スキャナ', k: 'acc', talk: 8 }, cell: { n: 'メガバッテリー', k: 'acc', hp: 15 }, glove: { n: 'パワーグローブ', k: 'acc', atk: 2 }
+  visor: { n: 'スキャナ', k: 'acc', talk: 8 }, cell: { n: 'メガバッテリー', k: 'acc', hp: 15 }, glove: { n: 'パワーグローブ', k: 'acc', atk: 2 },
+  mag:    { n: 'ダンソウ', k: 'use', ammo: 10, gv: 12, tag: 'tech', d: 'ダンヤクを 10はつ そうてん。' },
+  smoke:  { n: 'スモークだん', k: 'use', btl: 1, gv: 8, tag: 'tech', d: '3ターン てきの こうげきが 50%はずれる。' },
+  flash:  { n: 'フラッシュ', k: 'use', btl: 1, gv: 10, tag: 'tech', d: 'てきぜんたいの うごきを 1ターン とめる。 ためも ちゅうだん。' },
+  adren:  { n: 'アドレナリン', k: 'use', btl: 1, gv: 20, tag: 'rare', d: 'つぎの 3かいの こうげきが 1.5ばいに なる。' },
+  barrier:{ n: 'バリアセル', k: 'use', btl: 1, gv: 22, tag: 'rare', d: 'ダメージを 2かいぶん むこうにする。' },
+  stim:   { n: 'スティム', k: 'use', heal: 35, cure: 1, gv: 16, tag: 'rare', d: 'HP35かいふく。 ウイルスも じょきょ。' },
+  bigemp: { n: 'ダイEMPだん', k: 'use', emp: 32, gv: 18, tag: 'tech', d: 'せんとうちゅう てきぜんたいに 32ダメージ。' },
+  pistol: { n: 'ハンドガン', k: 'gun', pow: 6, modes: ['shot', 'aim'], d: 'バランスの よい けんじゅう。' },
+  smg:    { n: 'サブマシンガン', k: 'gun', pow: 4, modes: ['shot', 'burst', 'suppress'], d: 'れんしゃと せいあつが とくい。' },
+  shotgun:{ n: 'ショットガン', k: 'gun', pow: 8, modes: ['shot', 'spread'], d: 'ぜんたいこうげきが とくい。' },
+  rail:   { n: 'レールガン', k: 'gun', pow: 14, modes: ['shot', 'aim', 'pierce'], d: 'ちょうこうりょくの でんじほう。' }
 };
-const EQ = ['weapon', 'armor', 'acc'], SLOTN = { weapon: 'ぶき', armor: 'ぼうぐ', acc: 'アクセ' };
-const STATN = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'HP'], ['talk', 'TALK']];
-const LOOT = [['pack', 'pack', 'bar', 'detox', 'chip', 'baton', 'jacket'], ['pack', 'bar', 'emp', 'chip', 'baton', 'vest', 'visor', 'glove'],
-  ['mega', 'mega', 'emp', 'detox', 'blade', 'vest', 'coat', 'cell', 'visor'], ['mega', 'nano', 'emp', 'blade', 'plasma', 'coat', 'plate', 'cell', 'glove']];
+const AMMO_MAX = 40;
+const EQ = ['weapon', 'armor', 'acc', 'gun'], SLOTN = { weapon: 'ぶき', armor: 'ぼうぐ', acc: 'アクセ', gun: 'じゅう' };
+const STATN = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'HP'], ['talk', 'TALK'], ['pow', 'POW']];
+const LOOT = [['pack', 'pack', 'bar', 'detox', 'chip', 'baton', 'jacket', 'mag', 'mag', 'smoke'],
+  ['pack', 'bar', 'emp', 'chip', 'baton', 'vest', 'visor', 'glove', 'mag', 'mag', 'flash', 'smoke', 'smg', 'adren'],
+  ['mega', 'mega', 'emp', 'detox', 'blade', 'vest', 'coat', 'cell', 'visor', 'mag', 'mag', 'flash', 'barrier', 'stim', 'shotgun', 'smg'],
+  ['mega', 'nano', 'emp', 'blade', 'plasma', 'coat', 'plate', 'cell', 'glove', 'mag', 'mag', 'bigemp', 'barrier', 'stim', 'adren', 'rail', 'shotgun']];
 const give = (id, n = 1) => { player.inv[id] = (player.inv[id] || 0) + n; };
 const take = id => { if (--player.inv[id] <= 0) delete player.inv[id]; };
 const eqSum = k => EQ.reduce((a, s) => a + ((player.equip[s] && ITEMS[player.equip[s]][k]) || 0), 0);
@@ -617,15 +640,32 @@ function useItem(id) {
   const it = ITEMS[id], bt = inv.mode === 'battle', m = t => { inv.msg = t; };
   if (it.k === 'junk') return m('つかいみちが ない。 だれかに あげよう。');
   if (it.k !== 'use') { equip(id); return m(`${it.n}を そうびした。`); }
-  let txt, f;
-  if (it.heal) { const d = Math.min(player.maxHp - player.hp, it.heal); if (!d) return m('HPは まんたんだ。'); txt = `${it.n}を つかった。 HP+${d}。`; f = () => { player.hp += d; }; }
-  else if (it.cure) { if (!player.poison) return m('ウイルスには かんせんして いない。'); txt = `${it.n}で ウイルスを じょきょした。`; f = () => { player.poison = 0; }; }
-  else {
+  let txt, f, sn = 'heal';
+  if (it.heal || it.cure) {
+    const nh = it.heal && player.hp < player.maxHp, nc = it.cure && player.poison;
+    if (!nh && !nc) return m(it.heal ? 'HPは まんたんだ。' : 'ウイルスには かんせんして いない。');
+    const d = nh ? Math.min(player.maxHp - player.hp, it.heal) : 0;
+    txt = `${it.n}を つかった。${nh ? ` HP+${d}。` : ''}${nc ? ' ウイルスを じょきょした。' : ''}`;
+    f = () => { player.hp += d; if (it.cure) player.poison = 0; };
+  } else if (it.ammo) {
+    if (player.ammo >= AMMO_MAX) return m('ダンヤクは まんたんだ。');
+    const d = Math.min(AMMO_MAX - player.ammo, it.ammo); sn = 'reload';
+    txt = `${it.n}を そうてん した。 ダンヤク+${d}。`; f = () => { player.ammo += d; };
+  } else {
     if (!bt) return m('せんとうちゅうに つかう アイテムだ。');
-    txt = `${it.n}が ばくはつ! てきぜんたいに ${it.emp}ダメージ。`;
-    f = () => battle.en.forEach(en => { if (en.dead) return; en.hp = Math.max(0, en.hp - it.emp); en.blink = performance.now() + 450; if (!en.hp) { en.dead = true; en.killed = true; } });
+    if (it.emp) {
+      sn = 'emp'; txt = `${it.n}が ばくはつ! てきぜんたいに ${it.emp}ダメージ。`;
+      f = () => battle.en.forEach(en => { if (en.dead) return; en.hp = Math.max(0, en.hp - it.emp); en.blink = performance.now() + 450; if (!en.hp) { en.dead = true; en.killed = true; } });
+    } else if (id === 'smoke') { sn = 'smoke'; txt = 'スモークが ひろがった! てきの ねらいが くるう。'; f = () => { battle.smoke = 3; }; }
+    else if (id === 'flash') {
+      let n = 0; sn = 'emp';
+      f = () => aliveList().forEach(en => { if (Math.random() < (en.id === 'B' ? .35 : .75)) { en.stun = 1; en.charging = false; n++; } });
+      txt = () => n ? `${it.n}! ${n}たいの うごきが とまった!` : `${it.n}! だが てきには きかなかった...`;
+    }
+    else if (id === 'adren') { sn = 'pump'; txt = 'からだが あつい! つぎの 3かいの こうげきが つよくなる。'; f = () => { battle.pump = 3; }; }
+    else { sn = 'barrier'; txt = 'バリアを てんかい! つぎの 2かいの ダメージを むこうにする。'; f = () => { battle.barrier = 2; }; }
   }
-  take(id); const sn = it.emp ? 'emp' : 'heal';
+  take(id);
   if (!bt) { f(); sfx(sn); return m(txt); }
   closeInv(); queue([{ t: txt, f, s: sn }, { gen: () => aliveList().length ? enemyTurn(null) : [] }]);
 }
@@ -648,7 +688,7 @@ function drawInventory() {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 256, 224);
   drawWindow(8, 8, 240, 40);
   drawText(`LV${player.lv} HP${player.hp}/${player.maxHp} CR:${player.gold}`, 16, 16);
-  drawText(`ATK:${atkT()} DEF:${defT()} TALK+${talkT()}`, 16, 29);
+  drawText(`ATK:${atkT()} DEF:${defT()} TALK+${talkT()} AM:${player.ammo}`, 16, 29);
   drawWindow(8, 52, 148, 120); drawWindow(160, 52, 88, 120);
   const l = invList(), R = 10, top = Math.min(Math.max(0, inv.cur - 4), Math.max(0, l.length - R));
   if (!l.length) drawText('もちものが ない。', 22, 60);
@@ -777,11 +817,11 @@ function startBattle(boss) {
   list.forEach(en => { cnt[en.id] = (cnt[en.id] || 0) + 1; });
   list.forEach(en => { if (cnt[en.id] > 1) { seen[en.id] = (seen[en.id] || 0) + 1; en.name = `${en.e.name}${'ABC'[seen[en.id] - 1]}`; } });
   keys.clear();
-  battle = { en: list, phase: 'msg', cursor: 0, act: 0, tIdx: 0, q: [], over: null, hurt: 0, guard: false, boss };
+  battle = { en: list, phase: 'msg', cursor: 0, act: 0, tIdx: 0, q: [], over: null, hurt: 0, guard: false, boss, smoke: 0, barrier: 0, pump: 0, gc: 0, gm: null };
   queue([{ t: `${list.map(x => x.name).join(' ')}が あらわれた!` }, { t: say(list[0], 'hello') }]);
 }
 
-const CMDS = ['こうげき', 'こうしょう', 'かいせき', 'どうぐ', 'ぼうぎょ', 'にげる'];
+const CMDS = ['こうげき', 'じゅう', 'こうしょう', 'かいせき', 'どうぐ', 'ぼうぎょ', 'にげる'];
 const aliveList = () => battle.en.filter(x => !x.dead);
 
 function queue(items) { battle.q = items; battle.phase = 'msg'; next(); }
@@ -794,6 +834,7 @@ function next() {
     if (it.f) it.f();
     if (it.s) sfx(it.s);
     message = typeof it.t === 'function' ? it.t() : it.t;
+    tw.text = message; tw.start = performance.now(); tw.last = 0;
     return;
   }
   if (!battle.over && !aliveList().length) { battle.over = 'peace'; const e = endItems(null); if (e.length) { battle.q = e; return next(); } }
@@ -804,36 +845,47 @@ function next() {
 
 const collapse = () => { battle.q = [{ s: 'lose', t: 'あなたは たおれた...', f: () => { battle.over = 'lose'; } }]; };
 function hit(d) {
+  if (battle.barrier > 0) { battle.barrier--; sfx('barrier'); return 0; }
   d = Math.max(1, d - defT());
   if (battle.guard) d = Math.ceil(d / 2);
   player.hp = Math.max(0, player.hp - d); battle.hurt = performance.now() + 300; sfx('hurt');
   if (player.hp <= 0) collapse();
   return d;
 }
-// 敵の行動パターン: attack/double/charge→slam/guard/repair/drain/virus/summon/flee（行動は実行時に決定）
 function actItems(en) {
-  const e = en.e; let a = en.charging ? 'slam' : e.ai[rnd(0, e.ai.length - 1)], d = 0;
+  const e = en.e;
+  if (en.stun > 0) { en.stun--; return [{ t: `${en.name}は うごけない!` }]; }
+  let a = en.charging ? 'slam' : e.ai[rnd(0, e.ai.length - 1)], d = 0;
   if ((a === 'repair' && en.hp > en.max * .6) || (a === 'guard' && en.guard)) a = 'attack';
   if (a === 'summon' && battle.en.length >= 3) a = 'attack';
   if (en.id !== 'B' && !en.charging && en.hp < en.max * .25 && Math.random() < .3) a = 'flee';
-  const strike = (txt, mul, after) => ({ t: () => `${en.name}の ${txt} ${d}ダメージ。`, f: () => { d = hit(Math.max(1, Math.round((e.atk + rnd(-1, 2) + (en.angry ? 2 : 0)) * mul))); en.angry = false; if (after) after(); } });
+  const strike = (txt, mul, after, pre) => {
+    let dm = 0, miss = false;
+    return [{ t: `${en.name}の ${txt}`, f: pre },
+      { t: () => miss ? 'ねらいが はずれた! スモークの こうか だ。' : dm === 0 ? 'バリアが こうげきを ふせいだ!' : `あなたは ${dm}ダメージを うけた。`,
+        f: () => {
+          if (battle.smoke > 0 && Math.random() < .5) { miss = true; sfx('miss'); }
+          else { dm = hit(Math.max(1, Math.round((e.atk + rnd(-1, 2) + (en.angry ? 2 : 0)) * mul))); if (dm > 0 && after) after(dm); }
+          en.angry = false;
+        } }];
+  };
   switch (a) {
-    case 'double': return [strike('れんしゃ!', .7), strike('さらに うった!', .7)];
+    case 'double': return [...strike('れんしゃ!', .7), ...strike('さらに うった!', .7)];
     case 'charge': return [{ s: 'charge', t: `${en.name}は ちからを ためている! みがまえろ!`, f: () => { en.charging = true; } }];
-    case 'slam': return [strike('つよい いちげき!', 2.2, () => { en.charging = false; })];
-    case 'guard': return [{ s: 'guard', t: `${en.name}は ぼうぎょした。 つぎの こうげきは はんげん!`, f: () => { en.guard = true; } }];
+    case 'slam': return strike('つよい いちげき!', 2.2, null, () => { en.charging = false; });
+    case 'guard': return [{ s: 'guard', t: `${en.name}は ぼうぎょした。 つぎの ちかくこうげきは はんげん! (じゅうは ききめ あり)`, f: () => { en.guard = true; } }];
     case 'repair': return [{ s: 'heal', t: () => `${en.name}は じこしゅうふく。 HP+${d}。`, f: () => { d = Math.min(en.max - en.hp, Math.ceil(en.max * .25)); en.hp += d; } }];
-    case 'drain': return [strike('ちからを すいとる!', .8, () => { en.hp = Math.min(en.max, en.hp + Math.ceil(d / 2)); })];
+    case 'drain': return strike('ちからを すいとる!', .8, dm => { en.hp = Math.min(en.max, en.hp + Math.ceil(dm / 2)); });
     case 'virus': return [{ s: 'poison', t: `${en.name}の ウイルス! どくに おかされた。`, f: () => { player.poison = 3; } }];
     case 'summon': return [{ s: 'summon', t: `${en.name}が なかまを よんだ!`, f: () => { const id = FLOOR_ENEMIES[curFloor][0], x = ENEMIES[id];
       battle.en.push({ id, e: x, name: x.name + ' +', hp: x.hp, max: x.hp, dead: false, killed: false, blink: 0, known: false, weak: false, angry: false }); } }];
     case 'flee': return [{ s: 'flee', t: `${en.name}は ショートして にげだした!`, f: () => { en.dead = true; } }];
-    default: return [strike('こうげき!', 1)];
+    default: return strike('こうげき!', 1);
   }
 }
 function enemyTurn(skip) {
   const it = battle.en.filter(x => !x.dead && x !== skip).map(en => ({ gen: () => en.dead ? [] : actItems(en) }));
-  it.push({ gen: () => { battle.guard = false;
+  it.push({ gen: () => { battle.guard = false; if (battle.smoke > 0) battle.smoke--;
     if (player.poison > 0) { player.poison--; return [{ s: 'poison', t: 'ウイルスで 2ダメージ。', f: () => { player.hp = Math.max(0, player.hp - 2); battle.hurt = performance.now() + 300; if (player.hp <= 0) collapse(); } }]; }
     return []; } });
   return it;
@@ -856,17 +908,45 @@ function endItems(extra) {
   return it;
 }
 
+const GMODE = {
+  shot:     { n: 'うつ', c: 1, one: 1, d: 'たんたいに ひとうち。 めいちゅう90%。 ガードを むしする。' },
+  aim:      { n: 'ねらい', c: 2, one: 1, d: 'かくじつに めいちゅう。 2ばいの ダメージ。 てきの ためを ちゅうだん させる。' },
+  burst:    { n: 'れんしゃ', c: 3, d: '3はつを ランダムな てきに ばらまく。 めいちゅう80%。' },
+  spread:   { n: 'さんだん', c: 2, d: 'てきぜんたいに ダメージ。' },
+  suppress: { n: 'せいあつ', c: 2, d: 'てきぜんたいを おびやかす。 うごきを とめる ことが ある。' },
+  pierce:   { n: 'かんつう', c: 4, d: 'てきぜんたいに つよい ダメージ。' }
+};
+const gunModes = () => ITEMS[player.equip.gun].modes;
+const pumpMul = () => battle.pump > 0 ? 1.5 : 1;
+const atkEnd = () => ({ gen: () => { if (battle.pump > 0) battle.pump--; return aliveList().length ? enemyTurn(null) : []; } });
+function hitItems(t, d, snd) {
+  let crit = false;
+  if (t.weak) { d *= 2; crit = true; t.weak = false; }
+  const r = [{ s: crit ? 'crit' : snd, t: `${crit ? 'じゃくてん! ' : ''}${t.name}に ${d}ダメージ。`, f: () => { t.hp = Math.max(0, t.hp - d); t.blink = performance.now() + 450; } }];
+  if (t.hp - d <= 0) r.push({ s: 'kill', t: `${t.name}を たおした!`, f: () => { t.dead = true; t.killed = true; } });
+  else if (t.hp - d < t.max * .25 && Math.random() < .4) r.push({ t: say(t, 'low') });
+  return r;
+}
 function doFight(t) {
-  let dmg = atkT() + rnd(0, 3), crit = false;
-  if (t.weak) { dmg *= 2; crit = true; }
+  let dmg = Math.round((atkT() + rnd(0, 3)) * pumpMul());
   if (t.guard) { dmg = Math.ceil(dmg / 2); t.guard = false; }
-  const it = [{ s: crit ? 'crit' : 'attack', t: `${crit ? 'じゃくてん! ' : ''}こうげき! ${t.name}に ${dmg}ダメージ。`, f: () => { t.hp = Math.max(0, t.hp - dmg); t.weak = false; t.blink = performance.now() + 450; } }];
-  if (t.hp - dmg <= 0) {
-    it.push({ s: 'kill', t: `${t.name}を たおした!`, f: () => { t.dead = true; t.killed = true; } });
-    if (aliveList().length - 1 === 0) { it.push(...endItems(t)); battle.over = 'win'; }
-    else it.push(...enemyTurn(t));
-  } else { if (t.hp - dmg < t.max * .25 && Math.random() < .5) it.push({ t: say(t, 'low') }); it.push(...enemyTurn(null)); }
-  queue(it);
+  const w = player.equip.weapon;
+  queue([{ t: `${w ? ITEMS[w].n + 'で ' : ''}${t.name}に こうげき!` }, { gen: () => hitItems(t, dmg, 'attack') }, atkEnd()]);
+}
+function runGun(key, t) {
+  const g = ITEMS[player.equip.gun], M = GMODE[key];
+  const base = mul => Math.max(1, Math.round((g.pow + (player.atk >> 1) + rnd(0, 2)) * mul * pumpMul()));
+  const hitAll = (mul, extra) => ({ gen: () => aliveList().flatMap(x => { const d = base(mul), r = hitItems(x, d, 'gun'); if (extra) r.push(...extra(x, d)); return r; }) });
+  const q = [{ t: `${g.n}を かまえた! ${M.n}!`, f: () => { player.ammo -= M.c; } }];
+  if (key === 'shot') q.push({ gen: () => Math.random() < .9 ? hitItems(t, base(1), 'gun') : [{ s: 'miss', t: 'はずれた! たまは かべに きえた。' }] });
+  else if (key === 'aim') q.push({ gen: () => hitItems(t, base(1.9), 'gun') },
+    { gen: () => !t.dead && t.charging ? [{ s: 'crit', t: `${t.name}の ためが ちゅうだん した!`, f: () => { t.charging = false; } }] : [] });
+  else if (key === 'burst') for (let i = 0; i < 3; i++) q.push({ gen: () => { const al = aliveList(); if (!al.length) return [];
+    return Math.random() < .8 ? hitItems(al[rnd(0, al.length - 1)], base(.55), 'gun') : [{ s: 'miss', t: 'はずれ!' }]; } });
+  else if (key === 'spread') q.push(hitAll(.7));
+  else if (key === 'pierce') q.push(hitAll(1.15));
+  else q.push(hitAll(.3, (x, d) => x.hp - d > 0 && Math.random() < (x.id === 'B' ? .25 : .6) ? [{ s: 'guard', t: `${x.name}は あたまを おさえて うごけない!`, f: () => { x.stun = 1; x.charging = false; } }] : []));
+  q.push(atkEnd()); queue(q);
 }
 
 // 交渉: 敵ごとの性格(PERS)で効果が変わる。りかい度が100%になると敵は去り、アイテムとクレジットをくれる。
@@ -920,16 +1000,41 @@ function battleRun() {
   else queue([{ s: 'bump', t: "にげられなかった!" }].concat(enemyTurn(null)));
 }
 
-function runAct(t) { [doFight, openNeg, doSearch][battle.act](t); }
-
+const ACTS = ['fight', 'gun', 'talk', 'scan', 'item', 'guard', 'run'];
+function runAct(t) { ({ fight: doFight, talk: openNeg, scan: doSearch, gun: x => runGun(battle.gm, x) })[battle.act](t); }
+const backToCmd = () => { battle.phase = 'cmd'; message = 'どうする?'; };
+function gunMsg() {
+  const L = gunModes();
+  if (battle.gc >= L.length) { message = 'もどる。'; return; }
+  const M = GMODE[L[battle.gc]]; message = `${M.n} ダンヤク${M.c} ${M.d}`;
+}
+function pickTarget() { battle.phase = 'target'; battle.tIdx = 0; message = 'たいしょうを えらべ。 [Z]けってい [X]もどる'; }
 function chooseCmd() {
-  if (battle.cursor === 5) return battleRun();
-  if (battle.cursor === 4) return doGuard();
-  if (battle.cursor === 3) return openInv('battle');
-  battle.act = battle.cursor;
+  const a = ACTS[battle.cursor];
+  if (a === 'run') return battleRun();
+  if (a === 'guard') return doGuard();
+  if (a === 'item') return openInv('battle');
+  if (a === 'gun') {
+    if (!player.equip.gun) { message = 'じゅうを そうびして いない。'; return; }
+    if (player.ammo <= 0) { message = 'ダンヤクが ない! どうぐの ダンソウで そうてん しよう。'; return; }
+    battle.phase = 'gun'; battle.gc = 0; return gunMsg();
+  }
+  battle.act = a;
   const al = aliveList();
   if (al.length === 1) return runAct(al[0]);
-  battle.phase = 'target'; battle.tIdx = 0; message = 'たいしょうを えらべ。 [Z]けってい [X]もどる';
+  pickTarget();
+}
+function gunSelect() {
+  const L = gunModes();
+  if (battle.gc >= L.length) return backToCmd();
+  const M = GMODE[L[battle.gc]];
+  if (player.ammo < M.c) { message = 'ダンヤクが たりない!'; return; }
+  battle.gm = L[battle.gc];
+  if (!M.one) return runGun(battle.gm, null);
+  battle.act = 'gun';
+  const al = aliveList();
+  if (al.length === 1) return runGun(battle.gm, al[0]);
+  pickTarget();
 }
 
 function battleKey(k) {
@@ -937,7 +1042,11 @@ function battleKey(k) {
   const back = k === 'x' || k === 'escape' || k === 'backspace';
   const prev = ['arrowup', 'arrowleft', 'w', 'a'].includes(k), nxt = ['arrowdown', 'arrowright', 's', 'd'].includes(k);
   const P = () => sfx('cursor'), O = () => sfx('select'), B = () => sfx('cancel');
-  if (battle.phase === 'msg') { if (ok) { const q0 = battle.q[0]; if (!(q0 && (q0.s || q0.gen))) sfx('msg'); next(); } }
+  if (battle.phase === 'msg') {
+    if (!ok) return;
+    if (!twDone()) return twFinish();
+    const q0 = battle.q[0]; if (!(q0 && (q0.s || q0.gen))) sfx('msg'); next();
+  }
   else if (battle.phase === 'cmd') {
     if (prev) { battle.cursor = (battle.cursor + CMDS.length - 1) % CMDS.length; P(); }
     else if (nxt) { battle.cursor = (battle.cursor + 1) % CMDS.length; P(); }
@@ -946,13 +1055,19 @@ function battleKey(k) {
     if (prev) { battle.nc = (battle.nc + 4) % 5; P(); }
     else if (nxt) { battle.nc = (battle.nc + 1) % 5; P(); }
     else if (ok) { O(); doNeg(battle.nc); }
-    else if (back) { B(); battle.phase = 'cmd'; message = 'どうする?'; }
+    else if (back) { B(); backToCmd(); }
+  } else if (battle.phase === 'gun') {
+    const n = gunModes().length + 1;
+    if (prev) { battle.gc = (battle.gc + n - 1) % n; P(); gunMsg(); }
+    else if (nxt) { battle.gc = (battle.gc + 1) % n; P(); gunMsg(); }
+    else if (ok) { O(); gunSelect(); }
+    else if (back) { B(); backToCmd(); }
   } else if (battle.phase === 'target') {
     const al = aliveList();
     if (prev) { battle.tIdx = (battle.tIdx + al.length - 1) % al.length; P(); }
     else if (nxt) { battle.tIdx = (battle.tIdx + 1) % al.length; P(); }
     else if (ok) { O(); runAct(al[battle.tIdx]); }
-    else if (back) { B(); battle.phase = 'cmd'; message = 'どうする?'; }
+    else if (back) { B(); if (battle.act === 'gun') { battle.phase = 'gun'; gunMsg(); } else backToCmd(); }
   }
 }
 
@@ -994,20 +1109,30 @@ function drawBattleView() {
     ctx.fillStyle = 'rgba(0,0,24,0.75)'; ctx.fillRect(cx - Math.floor(pw / 2), y + 105, pw, en.known ? 21 : 12);
     drawText(en.name, cx - en.name.length * 4, y + 107);
     if (en.known) drawText(hpStr, cx - hpStr.length * 4, y + 116);
-    // ターゲットカーソル
+    if (en.charging) drawText('!', cx + 9, top);
+    if (en.stun > 0) drawText('*', cx + 9, top + 10);
+    // cursor
     if (en === sel && Math.floor(now / 250) % 2 === 0) {
       ctx.fillStyle = '#ffff40';
       for (let r = 0; r < 4; r++) ctx.fillRect(cx - 3 + r, top - 8 + r, 7 - 2 * r, 1);
     }
   });
+  const st = [`AM:${player.ammo}`];
+  if (battle.barrier > 0) st.push(`バリア${battle.barrier}`);
+  if (battle.smoke > 0) st.push(`スモーク${battle.smoke}`);
+  if (battle.pump > 0) st.push(`ブースト${battle.pump}`);
+  ctx.fillStyle = 'rgba(0,0,24,0.7)'; ctx.fillRect(x + 1, y + 1, Math.max(...st.map(q => q.length)) * 8 + 4, st.length * 9 + 3);
+  st.forEach((q, i) => drawText(q, x + 3, y + 4 + i * 9));
   if (battle.hurt > now) { ctx.fillStyle = 'rgba(255,0,0,0.35)'; ctx.fillRect(x, y, w, h); }
 }
 
 function drawBattleMenu() {
-  const x = MMAP.x, y = MMAP.y, ng = battle.phase === 'neg', L = ng ? NEG : CMDS, cur = ng ? battle.nc : battle.cursor, V = 4;
-  const top = Math.max(0, Math.min(cur - 1, L.length - V));   // カーソルが見える位置にスクロール
+  const x = MMAP.x, y = MMAP.y, ph = battle.phase, ng = ph === 'neg', gn = ph === 'gun' || (ph === 'target' && battle.act === 'gun');
+  const L = ng ? NEG : gn ? gunModes().map(k => GMODE[k].n).concat('もどる') : CMDS;
+  const cur = ng ? battle.nc : gn ? battle.gc : battle.cursor, V = (ng || gn) ? 4 : 5;
+  const top = Math.max(0, Math.min(cur - 1, L.length - V));
   L.slice(top, top + V).forEach((c, i) => drawText(c, x + 12, y + 6 + i * 9));
-  if (['cmd', 'target', 'neg'].includes(battle.phase)) drawText('>', x + 4, y + 6 + (cur - top) * 9);
+  if (['cmd', 'target', 'neg', 'gun'].includes(ph)) drawText('>', x + 4, y + 6 + (cur - top) * 9);
   if (top > 0) drawText('^', x + MMAP.w - 12, y + 6);
   if (top + V < L.length) drawText('v', x + MMAP.w - 12, y + 6 + (V - 1) * 9);
   if (ng) {
@@ -1016,7 +1141,14 @@ function drawBattleMenu() {
     drawText(`ワイロ${negCost(t)}`, x + 7, y + 55); drawText(`CR:${player.gold}`, x + 7, y + 64);
     return;
   }
-  drawText(`つぎ:${player.lv * player.lv * 10 - player.exp}`, x + 7, y + 55);   // 次のレベルまでの残りEXP
+  if (gn) {
+    const M = GMODE[gunModes()[battle.gc]];
+    drawText(`AM:${player.ammo}`, x + 7, y + 46);
+    if (M) drawText(`ショウヒ${M.c}`, x + 7, y + 55);
+    drawText(`CR:${player.gold}`, x + 7, y + 64);
+    return;
+  }
+  drawText(`つぎ:${player.lv * player.lv * 10 - player.exp}`, x + 7, y + 55);
   drawText(`CR:${player.gold}`, x + 7, y + 64);
 }
 
@@ -1178,7 +1310,14 @@ const SFX = {
   item: [[0, 84, 40, 100], [50, 91, 100, 100]],
   levelup: [[0, 72, 80, 100], [90, 76, 80, 100], [180, 79, 80, 100], [270, 84, 120, 100], [400, 79, 80, 100], [490, 84, 350, 110]],
   victory: [[0, 72, 90, 100], [110, 76, 90, 100], [220, 79, 90, 100], [330, 84, 220, 110], [570, 79, 100, 100], [680, 84, 100, 100], [790, 88, 100, 100], [900, 91, 500, 110]],
-  lose: SQ([72, 68, 65, 60, 56, 53], 220, 200, 100)
+  lose: SQ([72, 68, 65, 60, 56, 53], 220, 200, 100),
+  gun: SQ([110, 98, 86, 74, 62, 50, 38], 14, 14, 127),
+  miss: [[0, 60, 50, 80], [60, 55, 100, 80]],
+  reload: [[0, 60, 30, 90], [70, 72, 30, 90], [180, 67, 80, 100]],
+  smoke: SQ([50, 48, 46, 44, 42], 60, 70, 70),
+  barrier: SQ([60, 67, 72, 79, 84, 91], 40, 60),
+  pump: SQ([60, 64, 67, 72, 76, 79, 84], 35, 50, 100),
+  type: [[0, 96, 10, 30]]
 };
 function sfx(n) {
   const d = SFX[n]; if (!d || !MIDI.out) return;
