@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<title>SFC風 疑似3Dダンジョン</title>
+<title>UNDERGRID 2087 - 疑似3D近未来RPG</title>
 <style>
   body {
     background-color: #080808;
@@ -16,7 +16,7 @@
     margin: 0;
   }
   .stage { position: relative; width: 768px; height: 672px; border: 4px solid #333; background: #000; }
-  .stage canvas { position: absolute; left: 0; top: 0; width: 768px; height: 672px; }
+   .stage canvas { position: absolute; left: 0; top: 0; width: 768px; height: 672px; }
   #screen { image-rendering: pixelated; image-rendering: crisp-edges; }
   .controls { margin-top: 10px; font-size: 13px; color: #888; }
   .loaders { margin-top: 6px; font-size: 12px; color: #888; display: flex; gap: 14px; }
@@ -30,7 +30,7 @@
 <div class="stage">
   <canvas id="screen" width="256" height="224"></canvas>
 </div>
-<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定（ドアは正面で前進すると開く）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定 [X] 戻る ／ FIGHT=攻撃 TALK=話す SEARCH=探る RUN=逃げる</div>
+<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定（ドアは正面で前進すると開く／光るパッド=HP回復）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定 [X] 戻る ／ ATTACK=攻撃 TALK=交渉 SCAN=解析 GUARD=防御(被ダメ半減) FLEE=逃走</div>
 <div class="loaders">
   <label>壁画像<input type="file" accept="image/*" data-key="wall"></label>
   <label>床画像<input type="file" accept="image/*" data-key="floor"></label>
@@ -42,33 +42,77 @@
 
 <script>
 /* ===== マップ ===== */
-// 0=床 1=壁 2=ドア 3=下り階段 4=上り階段
-const FLOORS = [
-  [ // B1F
-    [1,1,1,1,1,1,1,1,1,1],
-    [1,0,0,0,1,0,0,0,0,1],
-    [1,0,1,0,1,0,1,1,0,1],
-    [1,0,1,0,2,0,0,1,0,1],
-    [1,0,1,1,1,1,0,1,0,1],
-    [1,0,0,0,0,1,0,0,0,1],
-    [1,1,1,1,2,1,1,1,0,1],
-    [1,0,0,0,0,0,0,1,0,1],
-    [1,0,1,1,1,1,0,0,3,1],
-    [1,1,1,1,1,1,1,1,1,1]
-  ],
-  [ // B2F
-    [1,1,1,1,1,1,1,1,1,1],
-    [1,4,0,0,0,1,0,0,0,1],
-    [1,1,1,1,0,1,0,1,0,1],
-    [1,0,0,0,0,0,0,1,0,1],
-    [1,0,1,1,1,1,2,1,0,1],
-    [1,0,0,0,0,1,0,0,0,1],
-    [1,1,1,1,0,1,1,1,0,1],
-    [1,0,0,0,0,0,0,0,0,1],
-    [1,0,1,1,1,1,1,1,0,1],
-    [1,1,1,1,1,1,1,1,1,1]
-  ]
+// 0=床 1=壁 2=ドア 3=下り 4=上り 5=修復パッド 7=ボス  (各ゾーンは31x31を自動生成)
+function mkRng(s){return()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const ZONES = [
+  { name: 'UNDERPASS SLUMS', sh: 'SLUMS', type: 'rooms', n: 26, rw: 5, door: .08, tint: [1.15, .85, .6] },
+  { name: 'NEON MARKET', sh: 'MARKET', type: 'plaza', n: 9, door: 0, tint: [1.3, .6, 1.2] },
+  { name: 'COOLANT SEWERS', sh: 'SEWERS', type: 'maze', door: .05, tint: [.55, 1.1, .85] },
+  { name: 'IRON FACTORY', sh: 'FACTORY', type: 'rooms', n: 14, rw: 9, door: .06, tint: [1.4, .8, .4] },
+  { name: 'SKY TOWER', sh: 'TOWER', type: 'plaza', n: 12, door: 0, tint: [.85, 1.0, 1.4] },
+  { name: 'DATA CORE', sh: 'CORE', type: 'maze', door: .1, tint: [.5, 1.2, 1.2] }
 ];
+function genZone(z, seed, idx) {
+  const W = 31, H = 31, r = mkRng(seed), ri = (a, b) => a + Math.floor(r() * (b - a + 1)), last = idx === ZONES.length - 1;
+  const m = Array.from({ length: H }, () => Array(W).fill(1));
+  let start = [1, 1]; const rooms = [];
+  const inR = (x, y) => rooms.some(q => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h);
+  if (z.type === 'maze') {
+    const st = [[1, 1]]; m[1][1] = 0;
+    while (st.length) {
+      const [x, y] = st[st.length - 1];
+      const nb = [[2, 0], [-2, 0], [0, 2], [0, -2]].filter(([a, b]) => x + a > 0 && x + a < W - 1 && y + b > 0 && y + b < H - 1 && m[y + b][x + a] === 1).sort(() => r() - .5);
+      if (!nb.length) { st.pop(); continue; }
+      const [a, b] = nb[0]; m[y + b / 2][x + a / 2] = 0; m[y + b][x + a] = 0; st.push([x + a, y + b]);
+    }
+    for (let i = 0; i < 70; i++) { const x = ri(2, W - 3), y = ri(2, H - 3);
+      if (m[y][x] === 1 && ((m[y][x - 1] === 0 && m[y][x + 1] === 0) !== (m[y - 1][x] === 0 && m[y + 1][x] === 0))) m[y][x] = 0; }
+  } else if (z.type === 'rooms') {
+    for (let i = 0; i < z.n * 5 && rooms.length < z.n; i++) {
+      const w = ri(3, z.rw), h = ri(3, z.rw), x = ri(1, W - w - 1), y = ri(1, H - h - 1);
+      if (rooms.some(q => x < q.x + q.w + 1 && x + w + 1 > q.x && y < q.y + q.h + 1 && y + h + 1 > q.y)) continue;
+      rooms.push({ x, y, w, h });
+    }
+    rooms.forEach(q => { for (let j = 0; j < q.h; j++) for (let i = 0; i < q.w; i++) m[q.y + j][q.x + i] = 0; });
+    const c = q => [q.x + (q.w >> 1), q.y + (q.h >> 1)];
+    const link = (a, b) => { let [x1, y1] = c(a); const [x2, y2] = c(b);
+      while (x1 !== x2) { m[y1][x1] = 0; x1 += Math.sign(x2 - x1); } while (y1 !== y2) { m[y1][x1] = 0; y1 += Math.sign(y2 - y1); } };
+    for (let i = 1; i < rooms.length; i++) link(rooms[i - 1], rooms[i]);
+    for (let i = 0; i < rooms.length / 3; i++) link(rooms[ri(0, rooms.length - 1)], rooms[ri(0, rooms.length - 1)]);
+    start = c(rooms[0]);
+  } else {
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) m[y][x] = 0;
+    for (let y = 3; y < H - 1; y += 4) for (let x = 3; x < W - 1; x += 4) if (r() < .7) m[y][x] = 1;
+    const occ = [], OUT = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+    for (let i = 0; i < z.n * 6 && occ.length < z.n; i++) {
+      const w = ri(4, 7), h = ri(4, 6), x = ri(2, W - w - 2), y = ri(2, H - h - 2);
+      if (occ.some(q => x < q.x + q.w + 2 && x + w + 2 > q.x && y < q.y + q.h + 2 && y + h + 2 > q.y)) continue;
+      occ.push({ x, y, w, h });
+      for (let j = 0; j < h; j++) for (let k = 0; k < w; k++) m[y + j][x + k] = (j === 0 || j === h - 1 || k === 0 || k === w - 1) ? 1 : 0;
+      const sd = ri(0, 3), dx = sd % 2 ? (sd === 1 ? x + w - 1 : x) : x + ri(1, w - 2), dy = sd % 2 ? y + ri(1, h - 2) : (sd === 0 ? y : y + h - 1);
+      m[dy][dx] = 2; m[dy + OUT[sd][1]][dx + OUT[sd][0]] = 0;
+    }
+  }
+  const open = (x, y) => m[y][x] === 0;
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    if (m[y][x] !== 0 || inR(x, y) || r() > z.door) continue;
+    if ((m[y][x - 1] === 1 && m[y][x + 1] === 1 && open(x, y - 1) && open(x, y + 1)) || (m[y - 1][x] === 1 && m[y + 1][x] === 1 && open(x - 1, y) && open(x + 1, y))) m[y][x] = 2;
+  }
+  const dist = m.map(rw => rw.map(() => -1)), q = [start]; dist[start[1]][start[0]] = 0; let far = start;
+  for (let h = 0; h < q.length; h++) {
+    const [x, y] = q[h]; if (dist[y][x] > dist[far[1]][far[0]]) far = [x, y];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy;
+      if (m[ny] && m[ny][nx] !== 1 && dist[ny][nx] < 0) { dist[ny][nx] = dist[y][x] + 1; q.push([nx, ny]); } }
+  }
+  const mx = dist[far[1]][far[0]];
+  const pick = t => { let b = null; q.forEach(([x, y]) => { if (m[y][x] === 0 && (x !== start[0] || y !== start[1]) && (!b || Math.abs(dist[y][x] - t) < Math.abs(dist[b[1]][b[0]] - t))) b = [x, y]; }); return b; };
+  [mx / 3, mx * 2 / 3].forEach(t => { const p = pick(t); if (p) m[p[1]][p[0]] = 5; });
+  m[far[1]][far[0]] = last ? 7 : 3;
+  if (idx > 0) m[start[1]][start[0]] = 4;
+  return { m, start };
+}
+const FLOORS = [], START = [];
+ZONES.forEach((z, i) => { const g = genZone(z, 1000 + i * 77, i); FLOORS.push(g.m); START.push(g.start); });
 let curFloor = 0;
 let MAP = FLOORS[0];
 
@@ -86,14 +130,14 @@ const TEXTURE_FILES = {
 
 const exploredAll = FLOORS.map(m => m.map(r => r.map(() => false)));
 let explored = exploredAll[0];
-let player = { x: 1, y: 1, dir: 2, steps: 0, hp: 30, maxHp: 30, atk: 6, lv: 1, exp: 0, gold: 0 };
+let player = { x: START[0][0], y: START[0][1], dir: 2, steps: 0, poison: 0, hp: 30, maxHp: 30, atk: 6, lv: 1, exp: 0, gold: 0 };
 let battle = null, stepsSince = 0;
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
-let message = "Exploring the dungeon...";
+let message = 'ZONE 1: UNDERPASS SLUMS. Find the stairs and descend.';
 
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 const DIR_NAMES = ['N', 'E', 'S', 'W'];
-const MOON_PHASES = ['NEW', '1/8', '2/8', '3/8', 'HALF', '5/8', '6/8', '7/8', 'FULL'];
+const clock = () => { const t = (22 * 60 + player.steps * 2) % 1440; return String(t / 60 | 0).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d');
@@ -187,6 +231,15 @@ const textures = {
   })
 };
 
+textures.pad = makeTex(64, 64, (x, y) => { const d = Math.max(Math.abs(x - 32), Math.abs(y - 32)); return (d < 20 && d > 15) || d < 6 ? pack(80, 255, 200) : pack(20, 60 + hash(x, y) * 20, 50); });
+textures.boss = makeTex(64, 64, (x, y) => (x + y) % 16 < 8 ? pack(200, 20, 40) : pack(30, 0, 10));
+const baseTex = textures, userTex = {}, zoneTex = {};
+const tintTex = (t, m) => ({ w: t.w, h: t.h, data: t.data.map(c => { const f = (v, k) => Math.min(255, v * k) | 0; return pack(f(c & 255, m[0]), f((c >> 8) & 255, m[1]), f((c >> 16) & 255, m[2])); }) });
+let TX = textures;
+function applyZone() {
+  if (!zoneTex[curFloor]) { const t = {}; for (const k of ['wall', 'floor', 'ceiling', 'door', 'stairs']) t[k] = tintTex(baseTex[k], ZONES[curFloor].tint); zoneTex[curFloor] = t; }
+  TX = Object.assign({}, baseTex, zoneTex[curFloor], userTex); dirty = true;
+}
 let dirty = true;
 
 function textureFromImage(img) {
@@ -207,7 +260,7 @@ function loadTexture(key, url, quiet) {
   const img = new Image();
   img.onload = () => {
     const t = textureFromImage(img);
-    if (t) { textures[key] = t; dirty = true; if (!quiet) message = `The ${key} image was loaded.`; }
+    if (t) { userTex[key] = t; applyZone(); dirty = true; if (!quiet) message = `The ${key} image was loaded.`; }
     else { message = "Could not read the image."; dirty = true; }
   };
   img.onerror = () => { /* 画像が無ければ内蔵テクスチャのまま */ };
@@ -264,7 +317,7 @@ function renderScene(fx, fy, angDeg) {
   const half = RH / 2;
 
   // 床と天井
-  const fT = textures.floor, cT = textures.ceiling;
+  const fT = TX.floor, cT = TX.ceiling;
   for (let y = 0; y < half; y++) {
     const rowDist = (0.5 * RH) / (half - y - 0.5);   // y: 天井側の行
     const s = fog(rowDist);
@@ -278,7 +331,7 @@ function renderScene(fx, fy, angDeg) {
       const u = wx - Math.floor(wx), v = wy - Math.floor(wy);
       buf[cRow + x] = shadeColor(cT.data[((v * cT.h) | 0) * cT.w + ((u * cT.w) | 0)], s);
       const row = MAP[Math.floor(wy)], cv = row ? row[Math.floor(wx)] : 0;
-      const ft = (cv === 3 || cv === 4) ? textures.stairs : fT;
+      const ft = (cv === 3 || cv === 4) ? TX.stairs : cv === 5 ? TX.pad : cv === 7 ? TX.boss : fT;
       buf[fRow + x] = shadeColor(ft.data[((v * ft.h) | 0) * ft.w + ((u * ft.w) | 0)], s);
       wx += stepX; wy += stepY;
     }
@@ -302,7 +355,7 @@ function renderScene(fx, fy, angDeg) {
     const top = half - lineH / 2;
     let wallX = side === 0 ? posY + perp * ry : posX + perp * rx;
     wallX -= Math.floor(wallX);
-    const wT = (MAP[my] && MAP[my][mx]) === 2 ? textures.door : textures.wall;
+    const wT = (MAP[my] && MAP[my][mx]) === 2 ? TX.door : TX.wall;
     const tx = Math.min(wT.w - 1, (wallX * wT.w) | 0);
     const s = fog(perp) * (side === 1 ? 0.72 : 1);
     const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(RH - 1, Math.ceil(top + lineH));
@@ -316,32 +369,27 @@ function renderScene(fx, fy, angDeg) {
 }
 
 /* ===== UI ===== */
-const MINI_COL = { 1: '#40a0c0', 2: '#c08040', 3: '#ffff80', 4: '#80ff80' };
+const MINI_COL = { 1: '#40a0c0', 2: '#c08040', 3: '#ffff80', 4: '#80ff80', 5: '#40ffd0', 7: '#ff4040' };
 function drawMinimap() {
-  const cell = 5, offsetX = MMAP.x + 8, offsetY = MMAP.y + 14;
-  for (let y = 0; y < MAP.length; y++) {
-    for (let x = 0; x < MAP[0].length; x++) {
-      if (!explored[y][x]) continue;
-      ctx.fillStyle = MINI_COL[MAP[y][x]] || '#102030';
-      ctx.fillRect(offsetX + x * cell, offsetY + y * cell, cell - 1, cell - 1);
-    }
+  const cell = 5, R = 5, ox = MMAP.x + 6, oy = MMAP.y + 14;
+  drawText(ZONES[curFloor].sh, MMAP.x + 6, MMAP.y + 4);
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+    const x = player.x + dx, y = player.y + dy;
+    if (y < 0 || y >= MAP.length || x < 0 || x >= MAP[0].length || !explored[y][x]) continue;
+    ctx.fillStyle = MINI_COL[MAP[y][x]] || '#102030';
+    ctx.fillRect(ox + (dx + R) * cell, oy + (dy + R) * cell, cell - 1, cell - 1);
   }
-  const px = offsetX + player.x * cell + 2;
-  const py = offsetY + player.y * cell + 2;
-  ctx.fillStyle = '#ff4040';
-  ctx.fillRect(px - 1, py - 1, 3, 3);
-  ctx.fillStyle = '#ffff00';
-  ctx.fillRect(px + DIRS[player.dir][0] * 2, py + DIRS[player.dir][1] * 2, 1, 1);
-
+  const px = ox + R * cell + 2, py = oy + R * cell + 2;
+  ctx.fillStyle = '#ff4040'; ctx.fillRect(px - 1, py - 1, 3, 3);
+  ctx.fillStyle = '#ffff00'; ctx.fillRect(px + DIRS[player.dir][0] * 2, py + DIRS[player.dir][1] * 2, 1, 1);
 }
 
 function drawUI() {
   drawWindow(STAT.x, STAT.y, STAT.w, STAT.h);
-  const moonIdx = Math.floor((player.steps / 4) % MOON_PHASES.length);
-  drawText(`LV${player.lv} B${curFloor + 1}F`, STAT.x + 6, STAT.y + 6);
+  drawText(`LV${player.lv} Z${curFloor + 1}`, STAT.x + 6, STAT.y + 6);
   drawText(`HP${player.hp}/${player.maxHp}`, STAT.x + 6, STAT.y + 17);
   drawText(`X:${player.x} Y:${player.y}`, STAT.x + 6, STAT.y + 28);
-  drawText(`${DIR_NAMES[player.dir]} ${MOON_PHASES[moonIdx]}`, STAT.x + 6, STAT.y + 39);
+  drawText(`${DIR_NAMES[player.dir]} ${clock()}`, STAT.x + 6, STAT.y + 39);
 
   drawWindow(MMAP.x, MMAP.y, MMAP.w, MMAP.h);
   if (battle) drawBattleMenu(); else drawMinimap();
@@ -384,7 +432,7 @@ function doMove(sign) {
     start({ type: 'move', dur: 380, ease: easeInOutSine, nx, ny });
   } else if ((MAP[ny] || [])[nx] === 2) {
     MAP[ny][nx] = 0;
-    message = "You opened the door.";
+    message = "The door unlocks and slides open.";
     start({ type: 'bump', dur: 240, sign });
   } else {
     message = sign > 0 ? "Ouch! You hit the wall." : "There is a wall behind you.";
@@ -440,7 +488,7 @@ function loop(ts) {
         player.dir = (player.dir + anim.sign + 4) % 4;
         curAng = player.dir * 90;
       } else if (type === 'encounter') {
-        startBattle();
+        startBattle(anim.boss);
       }
     }
   } else if (dirty || battle) {
@@ -451,6 +499,7 @@ function loop(ts) {
 }
 
 /* ===== 階段・エンカウント ===== */
+function faceOpen() { for (let d = 0; d < 4; d++) if (!isWall(player.x + DIRS[d][0], player.y + DIRS[d][1])) { player.dir = d; curAng = d * 90; return; } }
 function changeFloor(delta) {
   const nf = curFloor + delta;
   if (!FLOORS[nf]) return;
@@ -458,7 +507,8 @@ function changeFloor(delta) {
   const want = delta > 0 ? 4 : 3;
   MAP.forEach((row, y) => row.forEach((v, x) => { if (v === want) { player.x = x; player.y = y; } }));
   updateExplored();
-  message = `You went ${delta > 0 ? 'down' : 'up'} the stairs to B${nf + 1}F.`;
+  faceOpen(); applyZone();
+  message = `${delta > 0 ? 'Descending' : 'Ascending'} to ZONE ${nf + 1}: ${ZONES[nf].name}.`;
   stepsSince = 0;
 }
 
@@ -466,11 +516,13 @@ function afterStep() {
   const cv = MAP[player.y][player.x];
   if (cv === 3) return changeFloor(1);
   if (cv === 4) return changeFloor(-1);
+  if (cv === 5) { player.hp = player.maxHp; player.poison = 0; message = 'Repair pad online. HP fully restored.'; return; }
+  if (cv === 7) { stepsSince = 0; message = 'Core intrusion alarm! SOVEREIGN awakens!'; start({ type: 'encounter', dur: 700, boss: 'B' }); return; }
   stepsSince++;
   if (stepsSince >= 4 && Math.random() < 0.12 + (stepsSince - 4) * 0.03) {
     stepsSince = 0;
-    message = "Something appears!";
-    start({ type: 'encounter', dur: 700 });
+    message = "Hostile signal detected!";
+    start({ type: 'encounter', dur: 700, boss: null });
   }
 }
 
@@ -491,7 +543,24 @@ const ENEMIES = {
     col: { k: '#101010', w: '#e8e8e0', r: '#ff3030' },
     spr: ["................", ".....kkkkkk.....", "...kkwwwwwwkk...", "..kwwwwwwwwwwk..", "..kwwwwwwwwwwk..", ".kwwwwwwwwwwwwk.", ".kwwkkkwwkkkwwk.", ".kwkkkkwwkkkkwk.", ".kwkkrkwwkrkkwk.", ".kwwwkkwwkkwwwk.", "..kwwwwkkwwwwk..", "...kwwwwwwwwk...", "...kwkwkwkwkwk..", "....kkkkkkkkk...", "................", "................"] }
 };
-const FLOOR_ENEMIES = [['0', '1', '2'], ['0', '1', '2']];
+const E0 = ENEMIES[0], E1 = ENEMIES[1], E2 = ENEMIES[2];
+Object.assign(E0, { name: 'NANO SLIME', ai: ['attack', 'attack', 'guard'] });
+Object.assign(E1, { name: 'SPIDER DRONE', ai: ['attack', 'double', 'attack', 'virus'] });
+Object.assign(E2, { name: 'ANDROID', ai: ['attack', 'charge', 'guard', 'attack'] });
+const vr = (id, b, name, col, o) => { ENEMIES[id] = Object.assign({}, ENEMIES[b], { name, col: Object.assign({}, ENEMIES[b].col, col) }, o); };
+vr(3, 1, 'RAT MECH', { p: '#a07040' }, { hp: 12, atk: 5, exp: 6, gold: 5, ai: ['attack', 'double'] });
+vr(4, 2, 'NEON PUNK', { w: '#ff60c0' }, { hp: 28, atk: 8, exp: 14, gold: 12, ai: ['attack', 'virus', 'guard', 'attack'] });
+vr(5, 0, 'VENDOR BOT', { g: '#d0a030' }, { hp: 24, atk: 6, exp: 12, gold: 15, ai: ['repair', 'attack', 'summon', 'attack'] });
+vr(6, 0, 'TOXIC OOZE', { g: '#a0c020' }, { hp: 34, atk: 8, exp: 18, gold: 10, ai: ['virus', 'attack', 'repair'] });
+vr(7, 1, 'LEECH DRONE', { p: '#40a060' }, { hp: 30, atk: 9, exp: 20, gold: 12, ai: ['drain', 'attack', 'drain', 'guard'] });
+vr(8, 2, 'WELD BOT', { w: '#e09030' }, { hp: 50, atk: 13, exp: 32, gold: 20, ai: ['charge', 'attack', 'guard'] });
+vr(9, 1, 'ASSEMBLY ARM', { p: '#c0c0c0' }, { hp: 42, atk: 12, exp: 30, gold: 22, ai: ['double', 'charge', 'attack', 'summon'] });
+vr(10, 2, 'SEC GUARD', { w: '#60a0ff' }, { hp: 70, atk: 16, exp: 48, gold: 30, ai: ['attack', 'guard', 'charge', 'double'] });
+vr(11, 1, 'HUNTER DRONE', { p: '#4060ff' }, { hp: 55, atk: 17, exp: 52, gold: 32, ai: ['double', 'virus', 'drain'] });
+vr(12, 0, 'GLITCH', { g: '#c040ff' }, { hp: 80, atk: 19, exp: 70, gold: 40, ai: ['virus', 'drain', 'summon', 'attack'] });
+vr(13, 2, 'FIREWALL', { w: '#40ffd0' }, { hp: 100, atk: 22, exp: 90, gold: 50, ai: ['guard', 'charge', 'repair', 'attack'] });
+vr('B', 2, 'SOVEREIGN', { w: '#ff4040', r: '#ffff40' }, { hp: 320, atk: 24, exp: 400, gold: 500, talk: { rate: 0, kind: 'leave' }, ai: ['attack', 'double', 'charge', 'virus', 'drain', 'summon', 'guard'] });
+const FLOOR_ENEMIES = [['0', '1', '3'], ['1', '4', '5'], ['6', '7', '5'], ['8', '9', '4'], ['10', '11', '9'], ['12', '13', '11']];
 
 // 内蔵ドットを16x16のcanvasにしておく（描画元 .img は画像ファイルで差し替え可）
 for (const id in ENEMIES) {
@@ -519,13 +588,13 @@ enemyInput.addEventListener('change', () => {
   enemyInput.value = '';
 });
 
-function startBattle() {
+function startBattle(boss) {
   const ids = FLOOR_ENEMIES[Math.min(curFloor, FLOOR_ENEMIES.length - 1)];
   const r = Math.random();
-  const n = curFloor === 0 ? (r < 0.45 ? 1 : r < 0.85 ? 2 : 3) : (r < 0.25 ? 1 : r < 0.6 ? 2 : 3);
+  const n = boss ? 1 : curFloor === 0 ? (r < 0.45 ? 1 : r < 0.85 ? 2 : 3) : (r < 0.25 ? 1 : r < 0.6 ? 2 : 3);
   const list = [];
   for (let i = 0; i < n; i++) {
-    const id = ids[rnd(0, ids.length - 1)], e = ENEMIES[id];
+    const id = boss || ids[rnd(0, ids.length - 1)], e = ENEMIES[id];
     list.push({ id, e, name: e.name, hp: e.hp, max: e.hp, dead: false, killed: false, blink: 0, known: false, weak: false, angry: false });
   }
   // 同じ種類が複数いるときは A/B/C を付ける
@@ -533,11 +602,11 @@ function startBattle() {
   list.forEach(en => { cnt[en.id] = (cnt[en.id] || 0) + 1; });
   list.forEach(en => { if (cnt[en.id] > 1) { seen[en.id] = (seen[en.id] || 0) + 1; en.name = `${en.e.name} ${'ABC'[seen[en.id] - 1]}`; } });
   keys.clear();
-  battle = { en: list, phase: 'msg', cursor: 0, act: 0, tIdx: 0, q: [], over: null, hurt: 0 };
+  battle = { en: list, phase: 'msg', cursor: 0, act: 0, tIdx: 0, q: [], over: null, hurt: 0, guard: false, boss };
   queue([{ t: n === 1 ? `${list[0].name} appears!` : `${list.map(x => x.name).join(', ')} appear!` }]);
 }
 
-const CMDS = ['FIGHT', 'TALK', 'SEARCH', 'RUN'];
+const CMDS = ['ATTACK', 'TALK', 'SCAN', 'GUARD', 'FLEE'];
 const aliveList = () => battle.en.filter(x => !x.dead);
 
 function queue(items) { battle.q = items; battle.phase = 'msg'; next(); }
@@ -546,30 +615,53 @@ function queue(items) { battle.q = items; battle.phase = 'msg'; next(); }
 function next() {
   if (battle.q.length) {
     const it = battle.q.shift();
+    if (it.gen) { battle.q.unshift(...it.gen()); return next(); }
     if (it.f) it.f();
     message = typeof it.t === 'function' ? it.t() : it.t;
     return;
   }
+  if (!battle.over && !aliveList().length) { battle.over = 'peace'; const e = endItems(null); if (e.length) { battle.q = e; return next(); } }
   if (battle.over === 'lose') return gameOver();
   if (battle.over) return endBattle();
   battle.phase = 'cmd'; message = 'What will you do?';
 }
 
-function enemyAttackItem(en) {
-  let d = 0;
-  return {
-    t: () => `${en.name} attacks! You take ${d} damage.`,
-    f: () => {
-      d = Math.max(1, en.e.atk + rnd(-1, 2) + (en.angry ? 2 : 0));
-      en.angry = false;
-      player.hp = Math.max(0, player.hp - d);
-      battle.hurt = performance.now() + 300;
-      if (player.hp <= 0) battle.q = [{ t: 'You collapse...', f: () => { battle.over = 'lose'; } }];
-    }
-  };
+const collapse = () => { battle.q = [{ t: 'You collapse...', f: () => { battle.over = 'lose'; } }]; };
+function hit(d) {
+  if (battle.guard) d = Math.ceil(d / 2);
+  player.hp = Math.max(0, player.hp - d); battle.hurt = performance.now() + 300;
+  if (player.hp <= 0) collapse();
+  return d;
 }
-// skip: このターンに倒される／去る敵は攻撃しない
-function enemyTurn(skip) { return battle.en.filter(x => !x.dead && x !== skip).map(enemyAttackItem); }
+// 敵の行動パターン: attack/double/charge→slam/guard/repair/drain/virus/summon/flee（行動は実行時に決定）
+function actItems(en) {
+  const e = en.e; let a = en.charging ? 'slam' : e.ai[rnd(0, e.ai.length - 1)], d = 0;
+  if ((a === 'repair' && en.hp > en.max * .6) || (a === 'guard' && en.guard)) a = 'attack';
+  if (a === 'summon' && battle.en.length >= 3) a = 'attack';
+  if (en.id !== 'B' && !en.charging && en.hp < en.max * .25 && Math.random() < .3) a = 'flee';
+  const strike = (txt, mul, after) => ({ t: () => `${en.name} ${txt} You take ${d} damage.`, f: () => { d = hit(Math.max(1, Math.round((e.atk + rnd(-1, 2) + (en.angry ? 2 : 0)) * mul))); en.angry = false; if (after) after(); } });
+  switch (a) {
+    case 'double': return [strike('fires a burst!', .7), strike('and fires again!', .7)];
+    case 'charge': return [{ t: `${en.name} is charging power! Brace yourself!`, f: () => { en.charging = true; } }];
+    case 'slam': return [strike('unleashes a heavy blow!', 2.2, () => { en.charging = false; })];
+    case 'guard': return [{ t: `${en.name} raises a shield. Next hit is halved!`, f: () => { en.guard = true; } }];
+    case 'repair': return [{ t: () => `${en.name} repairs itself. +${d} HP.`, f: () => { d = Math.min(en.max - en.hp, Math.ceil(en.max * .25)); en.hp += d; } }];
+    case 'drain': return [strike('drains your power!', .8, () => { en.hp = Math.min(en.max, en.hp + Math.ceil(d / 2)); })];
+    case 'virus': return [{ t: `${en.name} uploads a virus! You are poisoned.`, f: () => { player.poison = 3; } }];
+    case 'summon': return [{ t: `${en.name} calls for backup!`, f: () => { const id = FLOOR_ENEMIES[curFloor][0], x = ENEMIES[id];
+      battle.en.push({ id, e: x, name: x.name + ' +', hp: x.hp, max: x.hp, dead: false, killed: false, blink: 0, known: false, weak: false, angry: false }); } }];
+    case 'flee': return [{ t: `${en.name} short-circuits and flees!`, f: () => { en.dead = true; } }];
+    default: return [strike('attacks!', 1)];
+  }
+}
+function enemyTurn(skip) {
+  const it = battle.en.filter(x => !x.dead && x !== skip).map(en => ({ gen: () => en.dead ? [] : actItems(en) }));
+  it.push({ gen: () => { battle.guard = false;
+    if (player.poison > 0) { player.poison--; return [{ t: 'Virus damage! You take 2 damage.', f: () => { player.hp = Math.max(0, player.hp - 2); battle.hurt = performance.now() + 300; if (player.hp <= 0) collapse(); } }]; }
+    return []; } });
+  return it;
+}
+function doGuard() { battle.guard = true; queue([{ t: 'You brace yourself. Incoming damage halved!' }].concat(enemyTurn(null))); }
 
 // 戦闘終了時の経験値・ゴールド（倒した敵の合計）とレベルアップ
 function endItems(extra) {
@@ -577,11 +669,11 @@ function endItems(extra) {
   const it = [];
   if (!ks.length) return it;
   const exp = ks.reduce((a, x) => a + x.e.exp, 0), gold = ks.reduce((a, x) => a + x.e.gold, 0);
-  it.push({ t: `Gained ${exp} EXP and ${gold} gold.`, f: () => { player.exp += exp; player.gold += gold; } });
+  it.push({ t: `Gained ${exp} EXP and ${gold} credits.`, f: () => { player.exp += exp; player.gold += gold; } });
   let lv = player.lv;
-  while (player.exp + exp >= lv * 10) {
+  while (player.exp + exp >= lv * lv * 10) {
     lv++;
-    it.push({ t: `Level up! You are now LV${lv}.`, f: () => { player.lv++; player.maxHp += 6; player.atk += 2; player.hp = player.maxHp; } });
+    it.push({ t: `Level up! You are now LV${lv}.`, f: () => { player.lv++; player.maxHp += 9; player.atk += 3; player.hp = player.maxHp; } });
   }
   return it;
 }
@@ -589,6 +681,7 @@ function endItems(extra) {
 function doFight(t) {
   let dmg = player.atk + rnd(0, 3), crit = false;
   if (t.weak) { dmg *= 2; crit = true; }
+  if (t.guard) { dmg = Math.ceil(dmg / 2); t.guard = false; }
   const it = [{ t: `${crit ? 'Weak point! ' : ''}You attack! ${dmg} damage to ${t.name}.`, f: () => { t.hp = Math.max(0, t.hp - dmg); t.weak = false; t.blink = performance.now() + 450; } }];
   if (t.hp - dmg <= 0) {
     it.push({ t: `${t.name} was defeated!`, f: () => { t.dead = true; t.killed = true; } });
@@ -603,7 +696,7 @@ function doTalk(t) {
   const tk = t.e.talk, roll = Math.random();
   const it = [{ t: `You talk to ${t.name}.` }];
   if (roll < tk.rate) {
-    if (tk.kind === 'gift') it.push({ t: `${t.name} hands you ${tk.gold} gold and leaves.`, f: () => { player.gold += tk.gold; t.dead = true; } });
+    if (tk.kind === 'gift') it.push({ t: `${t.name} transfers ${tk.gold} credits and leaves.`, f: () => { player.gold += tk.gold; t.dead = true; } });
     else it.push({ t: `${t.name} loses interest and wanders off.`, f: () => { t.dead = true; } });
     if (aliveList().length - 1 === 0) { it.push({ t: 'No enemies remain.' }, ...endItems(null)); battle.over = 'peace'; }
     else it.push(...enemyTurn(t));
@@ -628,6 +721,7 @@ function doSearch(t) {
 }
 
 function battleRun() {
+  if (battle.boss) return queue([{ t: 'No escape from the core!' }].concat(enemyTurn(null)));
   const chance = 0.6 - 0.1 * (aliveList().length - 1);
   if (Math.random() < chance) { battle.over = 'run'; queue([{ t: 'You got away safely!' }]); }
   else queue([{ t: "You couldn't escape!" }].concat(enemyTurn(null)));
@@ -636,7 +730,8 @@ function battleRun() {
 function runAct(t) { [doFight, doTalk, doSearch][battle.act](t); }
 
 function chooseCmd() {
-  if (battle.cursor === 3) return battleRun();
+  if (battle.cursor === 4) return battleRun();
+  if (battle.cursor === 3) return doGuard();
   battle.act = battle.cursor;
   const al = aliveList();
   if (al.length === 1) return runAct(al[0]);
@@ -661,15 +756,19 @@ function battleKey(k) {
   }
 }
 
-function endBattle() { battle = null; stepsSince = 0; message = 'You continue exploring.'; dirty = true; }
+function endBattle() {
+  const won = battle.boss && battle.en.some(x => x.id === 'B' && x.killed);
+  battle = null; player.poison = 0; stepsSince = 0; dirty = true; message = 'You continue exploring.';
+  if (won) { MAP[player.y][player.x] = 0; message = 'SOVEREIGN is offline. The city lights flicker back on. MISSION COMPLETE!'; }
+}
 
 function gameOver() {
   battle = null;
   player.gold = Math.floor(player.gold / 2); player.hp = player.maxHp;
   curFloor = 0; MAP = FLOORS[0]; explored = exploredAll[0];
-  player.x = 1; player.y = 1; player.dir = 2; curAng = 180; stepsSince = 0;
+  player.x = START[0][0]; player.y = START[0][1]; stepsSince = 0; player.poison = 0; applyZone(); faceOpen();
   updateExplored();
-  message = 'You wake up at the entrance. Half your gold is gone.';
+  message = 'Emergency extraction! You reboot at the entrance. Half your credits are lost.';
   dirty = true;
 }
 
@@ -708,9 +807,8 @@ function drawBattleMenu() {
   const x = MMAP.x, y = MMAP.y;
   CMDS.forEach((c, i) => drawText(c, x + 12, y + 6 + i * 10));
   if (battle.phase === 'cmd' || battle.phase === 'target') drawText('>', x + 4, y + 6 + battle.cursor * 10);
-  drawText('EXP', x + 8, y + 48);
-  drawText(`${player.exp}/${player.lv * 10}`, x + 8, y + 57);
-  drawText(`G:${player.gold}`, x + 8, y + 66);
+  drawText(`${player.exp}/${player.lv * player.lv * 10}`, x + 4, y + 56);
+  drawText(`CR:${player.gold}`, x + 4, y + 66);
 }
 
 /* ===== 入力 ===== */
@@ -730,7 +828,7 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 window.addEventListener('blur', () => keys.clear());
 
-updateExplored();
+applyZone(); faceOpen(); updateExplored();
 requestAnimationFrame(loop);
 </script>
 </body>
