@@ -45,12 +45,12 @@
 // 0=床 1=壁 2=ドア 3=下り 4=上り 5=修復パッド 7=ボス  (各ゾーンは31x31を自動生成)
 function mkRng(s){return()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 const ZONES = [
-  { name: 'UNDERPASS SLUMS', sh: 'SLUMS', type: 'rooms', n: 26, rw: 5, door: .08, tint: [1.15, .85, .6] },
-  { name: 'NEON MARKET', sh: 'MARKET', type: 'plaza', n: 9, door: 0, tint: [1.3, .6, 1.2] },
-  { name: 'COOLANT SEWERS', sh: 'SEWERS', type: 'maze', door: .05, tint: [.55, 1.1, .85] },
-  { name: 'IRON FACTORY', sh: 'FACTORY', type: 'rooms', n: 14, rw: 9, door: .06, tint: [1.4, .8, .4] },
-  { name: 'SKY TOWER', sh: 'TOWER', type: 'plaza', n: 12, door: 0, tint: [.85, 1.0, 1.4] },
-  { name: 'DATA CORE', sh: 'CORE', type: 'maze', door: .1, tint: [.5, 1.2, 1.2] }
+  { name: 'ガードシタ スラムガイ', sh: 'スラム', type: 'rooms', n: 26, rw: 5, door: .08, tint: [1.15, .85, .6] },
+  { name: 'ネオン マーケット', sh: 'マーケット', type: 'plaza', n: 9, door: 0, tint: [1.3, .6, 1.2] },
+  { name: 'レイキャク スイロ', sh: 'スイロ', type: 'maze', door: .05, tint: [.55, 1.1, .85] },
+  { name: 'アイアン ファクトリー', sh: 'コウジョウ', type: 'rooms', n: 14, rw: 9, door: .06, tint: [1.4, .8, .4] },
+  { name: 'スカイ タワー', sh: 'タワー', type: 'plaza', n: 12, door: 0, tint: [.85, 1.0, 1.4] },
+  { name: 'データ コア', sh: 'コア', type: 'maze', door: .1, tint: [.5, 1.2, 1.2] }
 ];
 function genZone(z, seed, idx) {
   const W = 31, H = 31, r = mkRng(seed), ri = (a, b) => a + Math.floor(r() * (b - a + 1)), last = idx === ZONES.length - 1;
@@ -133,7 +133,7 @@ let explored = exploredAll[0];
 let player = { x: START[0][0], y: START[0][1], dir: 2, steps: 0, poison: 0, hp: 30, maxHp: 30, atk: 6, lv: 1, exp: 0, gold: 0 };
 let battle = null, stepsSince = 0;
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
-let message = 'ZONE 1: UNDERPASS SLUMS. Find the stairs and descend.';
+let message = 'ゾーン1 ガードシタ スラムガイ。 かいだんを さがして おりよう。';
 
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 const DIR_NAMES = ['N', 'E', 'S', 'W'];
@@ -144,17 +144,20 @@ const ctx = canvas.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 
 // ===== 8x8 ビットマップフォント (ASCII 0x20〜0x7F, 1文字8バイト, 左端=最上位ビット) =====
-const FONT_HEX = "0000000000000000001C1C1C18180018242424000000000004263C64263C6424083E28283E0A0A3E0042A44810244A8400304828508A8C720030301020000000000102020202020100804040404040800028102800000000000010107C1010000000000000301020000000007E000000000000000000C0C00002040810204080007C42424242423E0070101010101010007E02027E40407E007E02027C02027E00424242427E0202007E40407E02027E007E40407E42427E007E020202020202007E42423C42427E007E42427E02027E0000181800001818000018180018081000040810201008040000007E007E00000020100804081020003C66061C1800183C4299A5A59E403C003E22227E424242007C42427C42427C007E40404040407E007C4242E242427C007E40407C40407E007E40407C404040007E40404642427E004242427E4242420010101010101010000202020202427E004448507E424242004040404040407E00FE9292928282820062524A46424242007E42424242427E007E42427E404040007E4242424A4472007C42427C424242007E42407E02427E00FE101010101010004242424242427E004242424448506000828282929292FE0082442810284482004242427E02023E007E02040810207E0003020202020203008040201008040200C04040404040C00008142200000000000000000000007E00600000000000000000003C027E423E0040407C42E2427C0000007E4040407E0002023E4242423E0000003C427E407E001810107C1010100000007E427E023E0040407C424242420010000010101010000400000404243C0040404244487E420010101010101010000000FE929292820000007C424242420000007E4242427E0000007C42427E400000003E42427E0200000024283020200000007E407E027E0000107C10101018000000424242423E000000424448506000000082929292FE000000422418244200000042427E023E0000007E0408107E000102020402020110101010101010100080404020404080000000003C0000000000000000000000";
-const GLYPH = 8;
+// megaten.ttf（7pxグリッド）をビットマップにベイク。8x8の本体の上に濁点用の3行を足した8x11。かな・ASCII対応、漢字なし。文字送りは8px。
+const FONT_CHARS = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろわをんゔァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヷヸヹヺ。ー・";
+const FONT_HEX = "0000000000000000000000000000001C1C1C18180018000000242424000000000000000004263C64263C6424000000083E28283E0A0A3E0000000042A44810244A8400000000304828508A8C720000000030301020000000000000000102020202020100000000804040404040800000000028102800000000000000000010107C1010000000000000000000301020000000000000007E000000000000000000000000C0C00000000002040810204080000000007C42424242423E0000000070101010101010000000007E02027E40407E000000007E02027C02027E00000000424242427E0202000000007E40407E02027E000000007E40407E42427E000000007E020202020202000000007E42423C42427E000000007E42427E02027E0000000000181800001818000000000018180018081000000000040810201008040000000000007E007E00000000000020100804081020000000003C66061C1800180000003C4299A5A59E403C000000003E22227E424242000000007C42427C42427C000000007E40404040407E000000007C4242E242427C000000007E40407C40407E000000007E40407C404040000000007E40404642427E000000004242427E4242420000000010101010101010000000000202020202427E000000004448507E424242000000004040404040407E00000000FE9292928282820000000062524A46424242000000007E42424242427E000000007E42427E404040000000007E4242424A4472000000007C42427C424242000000007E42407E02427E00000000FE101010101010000000004242424242427E000000004242424448506000000000828282929292FE0000000082442810284482000000004242427E02023E000000007E02040810207E0000000003020202020203000000008040201008040200000000C04040404040C00000000008142200000000000000000000000000007E00000000600000000000000000000000003C027E423E0000000040407C42E2427C0000000000007E4040407E0000000002023E4242423E0000000000003C427E407E000000001810107C1010100000000000007E427E023E0000000040407C424242420000000010000010101010000000000400000404243C0000000040404244487E420000000010101010101010000000000000FE929292820000000000007C424242420000000000007E4242427E0000000000007C42427E400000000000003E42427E0200000000000024283020200000000000007E407E027E0000000000107C10101018000000000000424242423E000000000000424448506000000000000082929292FE000000000000422418244200000000000042427E023E0000000000007E0408107E000000000102020402020100000010101010101010100000000080404020404080000000000000003C000000000000001038143C4A522400000020FC28386CAA926400000000000020444242200000000040848282829060000000001800182404041800000018003C4202020408000000001800380810284C00000030007808103048860000000020742278A4A44800000024FA223864A2A2640000004044F24A4A48489000000A4A44F24A4A48489000000020FC107E040C8078000A0A20FC107E040C80780000000810204040201008000A0A08102040402010080000008888BE8888888850000A0A8888BE8888888850000000007804080040807C000A0A007804080040807C00000010FE08040C808078000A0A10FE08040C8080780000004040404040444438000A0A404040404044443800000008FE083848380810000A0A08FE0838483808100000004444FE444448403C000A0A4444FE444448403C0000007C0810FE1020201C000A0A7C0810FE1020201C00000020FC204E4040908E000A0A20FC204E4040908E00000020FC207C8202023C000A0A20FC207C8202023C00000000000078040404180000000000FC0202020438000A0A0000FC020202043800000000FE08102020201C000A0A00FE08102020201C00000020203C608080807E000A0A20203C608080807E00000024F2424888384C32000000009C82848080A05E00000048784CAAB296AA45000000202CF222226EB22D0000000038549292929264000000849E8484849CA45A000A0A849E8484849CA45A040A04849E8484849CA45A000000F0204C4A88888870000A0AF0204C4A88888870040A04F0204C4A8888887000000030081020148A8A30000A0A30081020148A8A30040A0430081020148A8A300000000000205088040200000A0A0000205088040200040A0400002050880402000000009E849E84849CA45A000A0A9E849E84849CA45A040A049E849E84849CA45A000000087E087E08384C32000000E02020247EA4A44800000020F42260A0A2621C00000048586CD2B2A2A24C00000020F820F82022221C000000000050F85444584000000048485CEA222C2020000000000090B8D494381000000008BCCA8AAA1C08100000000000101C1070986400000008080E0808788C720000003008405C6202021C00000044444444240408100000007C10207884324A3C000000202CF2222464A4220000007C10207C8202023C000000202CF2222262A22400000020FC204C7090807C0000001010202070488A84000A0A18003C42020204080000000000007E0214102000000000FE02141810102000000000000004081868080000000004081030D010100000000000107C440404180000000010FE82820204180000000000007C1010107C0000000000FE10101010FE000000000000047E0C14240000000008FE18282848980000000020FE222222428C000A0A0020FE222222428C0000000020FE1010FE0808000A0A0020FE1010FE0808000000003C448404081060000A0A003C44840408106000000000407E4888080810000A0A00407E48880808100000000000FE02020202FE000A0A0000FE02020202FE0000000044FE4444040810000A0A0044FE444404081000000000E000E2020408F0000A0A00E000E2020408F000000000FE0204081824C2000A0A00FE0204081824C20000000040FE444840403E000A0A0040FE444840403E0000000082424204040810000A0A0082424204040810000000003E22421E040870000A0A003E22421E04087000000000187010FE101060000A0A00187010FE101060000000000000525202043800000000A2A2A202040830000A0A00A2A2A202040830000000007C00FE10101060000A0A007C00FE1010106000000000404040704C4040000A0A00404040704C40400000000008FE080808106000000000007C00000000FE000000007E0202340814640000000010FE020438D41200000000040404080810600000000010084444424282000A0A0010084444424282040A040010084444424282000000008080FC8080807E000A0A008080FC8080807E040A04008080FC8080807E00000000FE020202040830000A0A00FE020202040830040A0400FE0202020408300000000000205088040200000A0A0000205088040200040A0400002050880402000000000010FE1010545292000A0A0010FE1010545292040A040010FE101054529200000000FE020204483008000000007806300C00601E00000000102020404884FA00000000020264140834C20000007C20FE202020201E000000000000107E1214100000000040FC44485040400000000000003C0404047E00000000007C04040404FE0000000000007C047C047C00000000FC0404FC0404FC000000007C00FE020204380000000084848484040830000000001050505252549800000000808080808498E00000000000FE82828282FE0000000000007C44440418000000007E4242420204380000000004FE444444FE0400000000FE0214181010FE000000007E023E0204083000000000C02202040418E0000A0A0010FE8282020418000A0A007E424242020438000A0A0004FE444444FE04000A0A00FE0214181010FE000A0A007E023E020408300000000000000000006060000000000000007E0000000000000000001818000000";
+const GLYPH = 8, GH = 11, GUP = 3;   // GUP: 濁点・半濁点が本体の上にはみ出す行数
+const FONT_IDX = new Map([...FONT_CHARS].map((c, i) => [c, i]));
 const fontAtlas = (() => {
-  const n = FONT_HEX.length / 16;
+  const n = FONT_CHARS.length;
   const c = document.createElement('canvas');
-  c.width = n * GLYPH; c.height = GLYPH;
+  c.width = n * GLYPH; c.height = GH;
   const g = c.getContext('2d');
   g.fillStyle = '#fff';
   for (let i = 0; i < n; i++) {
-    for (let row = 0; row < 8; row++) {
-      const bits = parseInt(FONT_HEX.substr(i * 16 + row * 2, 2), 16);
+    for (let row = 0; row < GH; row++) {
+      const bits = parseInt(FONT_HEX.substr(i * GH * 2 + row * 2, 2), 16);
       for (let col = 0; col < 8; col++) {
         if (bits & (0x80 >> col)) g.fillRect(i * GLYPH + col, row, 1, 1);
       }
@@ -165,17 +168,19 @@ const fontAtlas = (() => {
 
 // x,y は文字の左上(整数)。文字送りは8px。
 function drawText(str, x, y) {
+  str = String(str);
   for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i) - 0x20;
-    if (code <= 0 || code >= 96) continue;   // 空白・範囲外は飛ばす
-    ctx.drawImage(fontAtlas, code * GLYPH, 0, GLYPH, GLYPH, Math.round(x + i * GLYPH), Math.round(y), GLYPH, GLYPH);
+    const idx = FONT_IDX.get(str[i]);
+    if (!idx) continue;   // 空白・未収録文字は飛ばす
+    ctx.drawImage(fontAtlas, idx * GLYPH, 0, GLYPH, GH, Math.round(x + i * GLYPH), Math.round(y) - GUP, GLYPH, GH);
   }
 }
 
-// 単語単位で折り返し
+// 空白区切りで折り返し。1語が長すぎるときは文字単位で分割
 function wrapText(str, maxChars) {
   const lines = []; let line = '';
-  for (const w of str.split(' ')) {
+  for (let w of str.split(' ')) {
+    while (w.length > maxChars) { if (line) { lines.push(line); line = ''; } lines.push(w.slice(0, maxChars)); w = w.slice(maxChars); }
     if (line && (line + ' ' + w).length > maxChars) { lines.push(line); line = w; }
     else line = line ? line + ' ' + w : w;
   }
@@ -260,8 +265,8 @@ function loadTexture(key, url, quiet) {
   const img = new Image();
   img.onload = () => {
     const t = textureFromImage(img);
-    if (t) { userTex[key] = t; applyZone(); dirty = true; if (!quiet) message = `The ${key} image was loaded.`; }
-    else { message = "Could not read the image."; dirty = true; }
+    if (t) { userTex[key] = t; applyZone(); dirty = true; if (!quiet) message = `${({wall:'かべ',floor:'ゆか',ceiling:'てんじょう',door:'ドア',stairs:'かいだん'})[key]}の がぞうを よみこんだ。`; }
+    else { message = "がぞうを よめなかった。"; dirty = true; }
   };
   img.onerror = () => { /* 画像が無ければ内蔵テクスチャのまま */ };
   img.src = url;
@@ -428,20 +433,20 @@ function doMove(sign) {
   const nx = player.x + DIRS[player.dir][0] * sign;
   const ny = player.y + DIRS[player.dir][1] * sign;
   if (!isWall(nx, ny)) {
-    message = sign > 0 ? "You moved forward." : "You stepped back.";
+    message = sign > 0 ? "ぜんしん した。" : "こうたい した。";
     start({ type: 'move', dur: 380, ease: easeInOutSine, nx, ny });
   } else if ((MAP[ny] || [])[nx] === 2) {
     MAP[ny][nx] = 0;
-    message = "The door unlocks and slides open.";
+    message = "ドアが ひらいた。";
     start({ type: 'bump', dur: 240, sign });
   } else {
-    message = sign > 0 ? "Ouch! You hit the wall." : "There is a wall behind you.";
+    message = sign > 0 ? "いたい! かべに ぶつかった。" : "うしろは かべだ。";
     start({ type: 'bump', dur: 240, sign });
   }
 }
 
 function doTurn(sign) {
-  message = sign > 0 ? "You turned right." : "You turned left.";
+  message = sign > 0 ? "みぎを むいた。" : "ひだりを むいた。";
   start({ type: 'turn', dur: 420, ease: easeInOutCubic, sign, fromAng: curAng });
 }
 
@@ -508,7 +513,7 @@ function changeFloor(delta) {
   MAP.forEach((row, y) => row.forEach((v, x) => { if (v === want) { player.x = x; player.y = y; } }));
   updateExplored();
   faceOpen(); applyZone();
-  message = `${delta > 0 ? 'Descending' : 'Ascending'} to ZONE ${nf + 1}: ${ZONES[nf].name}.`;
+  message = `ゾーン${nf + 1} ${ZONES[nf].name}へ ${delta > 0 ? 'おりた' : 'のぼった'}。`;
   stepsSince = 0;
 }
 
@@ -516,12 +521,12 @@ function afterStep() {
   const cv = MAP[player.y][player.x];
   if (cv === 3) return changeFloor(1);
   if (cv === 4) return changeFloor(-1);
-  if (cv === 5) { player.hp = player.maxHp; player.poison = 0; message = 'Repair pad online. HP fully restored.'; return; }
-  if (cv === 7) { stepsSince = 0; message = 'Core intrusion alarm! SOVEREIGN awakens!'; start({ type: 'encounter', dur: 700, boss: 'B' }); return; }
+  if (cv === 5) { player.hp = player.maxHp; player.poison = 0; message = 'ほしゅうパッドで HPが ぜんかいふく した。'; return; }
+  if (cv === 7) { stepsSince = 0; message = 'ケイホウ! ソブリンが めざめた!'; start({ type: 'encounter', dur: 700, boss: 'B' }); return; }
   stepsSince++;
   if (stepsSince >= 4 && Math.random() < 0.12 + (stepsSince - 4) * 0.03) {
     stepsSince = 0;
-    message = "Hostile signal detected!";
+    message = "てきの はんのうを かんち!";
     start({ type: 'encounter', dur: 700, boss: null });
   }
 }
@@ -544,22 +549,22 @@ const ENEMIES = {
     spr: ["................", ".....kkkkkk.....", "...kkwwwwwwkk...", "..kwwwwwwwwwwk..", "..kwwwwwwwwwwk..", ".kwwwwwwwwwwwwk.", ".kwwkkkwwkkkwwk.", ".kwkkkkwwkkkkwk.", ".kwkkrkwwkrkkwk.", ".kwwwkkwwkkwwwk.", "..kwwwwkkwwwwk..", "...kwwwwwwwwk...", "...kwkwkwkwkwk..", "....kkkkkkkkk...", "................", "................"] }
 };
 const E0 = ENEMIES[0], E1 = ENEMIES[1], E2 = ENEMIES[2];
-Object.assign(E0, { name: 'NANO SLIME', ai: ['attack', 'attack', 'guard'] });
-Object.assign(E1, { name: 'SPIDER DRONE', ai: ['attack', 'double', 'attack', 'virus'] });
-Object.assign(E2, { name: 'ANDROID', ai: ['attack', 'charge', 'guard', 'attack'] });
+Object.assign(E0, { name: 'スライム', ai: ['attack', 'attack', 'guard'] });
+Object.assign(E1, { name: 'クモロボ', ai: ['attack', 'double', 'attack', 'virus'] });
+Object.assign(E2, { name: 'ドロイド', ai: ['attack', 'charge', 'guard', 'attack'] });
 const vr = (id, b, name, col, o) => { ENEMIES[id] = Object.assign({}, ENEMIES[b], { name, col: Object.assign({}, ENEMIES[b].col, col) }, o); };
-vr(3, 1, 'RAT MECH', { p: '#a07040' }, { hp: 12, atk: 5, exp: 6, gold: 5, ai: ['attack', 'double'] });
-vr(4, 2, 'NEON PUNK', { w: '#ff60c0' }, { hp: 28, atk: 8, exp: 14, gold: 12, ai: ['attack', 'virus', 'guard', 'attack'] });
-vr(5, 0, 'VENDOR BOT', { g: '#d0a030' }, { hp: 24, atk: 6, exp: 12, gold: 15, ai: ['repair', 'attack', 'summon', 'attack'] });
-vr(6, 0, 'TOXIC OOZE', { g: '#a0c020' }, { hp: 34, atk: 8, exp: 18, gold: 10, ai: ['virus', 'attack', 'repair'] });
-vr(7, 1, 'LEECH DRONE', { p: '#40a060' }, { hp: 30, atk: 9, exp: 20, gold: 12, ai: ['drain', 'attack', 'drain', 'guard'] });
-vr(8, 2, 'WELD BOT', { w: '#e09030' }, { hp: 50, atk: 13, exp: 32, gold: 20, ai: ['charge', 'attack', 'guard'] });
-vr(9, 1, 'ASSEMBLY ARM', { p: '#c0c0c0' }, { hp: 42, atk: 12, exp: 30, gold: 22, ai: ['double', 'charge', 'attack', 'summon'] });
-vr(10, 2, 'SEC GUARD', { w: '#60a0ff' }, { hp: 70, atk: 16, exp: 48, gold: 30, ai: ['attack', 'guard', 'charge', 'double'] });
-vr(11, 1, 'HUNTER DRONE', { p: '#4060ff' }, { hp: 55, atk: 17, exp: 52, gold: 32, ai: ['double', 'virus', 'drain'] });
-vr(12, 0, 'GLITCH', { g: '#c040ff' }, { hp: 80, atk: 19, exp: 70, gold: 40, ai: ['virus', 'drain', 'summon', 'attack'] });
-vr(13, 2, 'FIREWALL', { w: '#40ffd0' }, { hp: 100, atk: 22, exp: 90, gold: 50, ai: ['guard', 'charge', 'repair', 'attack'] });
-vr('B', 2, 'SOVEREIGN', { w: '#ff4040', r: '#ffff40' }, { hp: 320, atk: 24, exp: 400, gold: 500, talk: { rate: 0, kind: 'leave' }, ai: ['attack', 'double', 'charge', 'virus', 'drain', 'summon', 'guard'] });
+vr(3, 1, 'ネズミロボ', { p: '#a07040' }, { hp: 12, atk: 5, exp: 6, gold: 5, ai: ['attack', 'double'] });
+vr(4, 2, 'パンク', { w: '#ff60c0' }, { hp: 28, atk: 8, exp: 14, gold: 12, ai: ['attack', 'virus', 'guard', 'attack'] });
+vr(5, 0, 'ハンバイキ', { g: '#d0a030' }, { hp: 24, atk: 6, exp: 12, gold: 15, ai: ['repair', 'attack', 'summon', 'attack'] });
+vr(6, 0, 'ドクヘドロ', { g: '#a0c020' }, { hp: 34, atk: 8, exp: 18, gold: 10, ai: ['virus', 'attack', 'repair'] });
+vr(7, 1, 'ヒルロボ', { p: '#40a060' }, { hp: 30, atk: 9, exp: 20, gold: 12, ai: ['drain', 'attack', 'drain', 'guard'] });
+vr(8, 2, 'ヨウセツキ', { w: '#e09030' }, { hp: 50, atk: 13, exp: 32, gold: 20, ai: ['charge', 'attack', 'guard'] });
+vr(9, 1, 'アーム', { p: '#c0c0c0' }, { hp: 42, atk: 12, exp: 30, gold: 22, ai: ['double', 'charge', 'attack', 'summon'] });
+vr(10, 2, 'ケイビイン', { w: '#60a0ff' }, { hp: 70, atk: 16, exp: 48, gold: 30, ai: ['attack', 'guard', 'charge', 'double'] });
+vr(11, 1, 'ハンター', { p: '#4060ff' }, { hp: 55, atk: 17, exp: 52, gold: 32, ai: ['double', 'virus', 'drain'] });
+vr(12, 0, 'グリッチ', { g: '#c040ff' }, { hp: 80, atk: 19, exp: 70, gold: 40, ai: ['virus', 'drain', 'summon', 'attack'] });
+vr(13, 2, 'ボウヘキ', { w: '#40ffd0' }, { hp: 100, atk: 22, exp: 90, gold: 50, ai: ['guard', 'charge', 'repair', 'attack'] });
+vr('B', 2, 'ソブリン', { w: '#ff4040', r: '#ffff40' }, { hp: 320, atk: 24, exp: 400, gold: 500, talk: { rate: 0, kind: 'leave' }, ai: ['attack', 'double', 'charge', 'virus', 'drain', 'summon', 'guard'] });
 const FLOOR_ENEMIES = [['0', '1', '3'], ['1', '4', '5'], ['6', '7', '5'], ['8', '9', '4'], ['10', '11', '9'], ['12', '13', '11']];
 
 // 内蔵ドットを16x16のcanvasにしておく（描画元 .img は画像ファイルで差し替え可）
@@ -582,7 +587,7 @@ enemyInput.addEventListener('change', () => {
     const id = Object.keys(ENEMIES).find(k => f.name.toLowerCase().includes(k));
     if (!id) continue;
     const im = new Image();
-    im.onload = () => { ENEMIES[id].img = im; message = `The ${id} image was loaded.`; };
+    im.onload = () => { ENEMIES[id].img = im; message = `${ENEMIES[id].name}の がぞうを よみこんだ。`; };
     im.src = URL.createObjectURL(f);
   }
   enemyInput.value = '';
@@ -600,13 +605,13 @@ function startBattle(boss) {
   // 同じ種類が複数いるときは A/B/C を付ける
   const cnt = {}, seen = {};
   list.forEach(en => { cnt[en.id] = (cnt[en.id] || 0) + 1; });
-  list.forEach(en => { if (cnt[en.id] > 1) { seen[en.id] = (seen[en.id] || 0) + 1; en.name = `${en.e.name} ${'ABC'[seen[en.id] - 1]}`; } });
+  list.forEach(en => { if (cnt[en.id] > 1) { seen[en.id] = (seen[en.id] || 0) + 1; en.name = `${en.e.name}${'ABC'[seen[en.id] - 1]}`; } });
   keys.clear();
   battle = { en: list, phase: 'msg', cursor: 0, act: 0, tIdx: 0, q: [], over: null, hurt: 0, guard: false, boss };
-  queue([{ t: n === 1 ? `${list[0].name} appears!` : `${list.map(x => x.name).join(', ')} appear!` }]);
+  queue([{ t: `${list.map(x => x.name).join(' ')}が あらわれた!` }]);
 }
 
-const CMDS = ['ATTACK', 'TALK', 'SCAN', 'GUARD', 'FLEE'];
+const CMDS = ['こうげき', 'はなす', 'かいせき', 'ぼうぎょ', 'にげる'];
 const aliveList = () => battle.en.filter(x => !x.dead);
 
 function queue(items) { battle.q = items; battle.phase = 'msg'; next(); }
@@ -623,10 +628,10 @@ function next() {
   if (!battle.over && !aliveList().length) { battle.over = 'peace'; const e = endItems(null); if (e.length) { battle.q = e; return next(); } }
   if (battle.over === 'lose') return gameOver();
   if (battle.over) return endBattle();
-  battle.phase = 'cmd'; message = 'What will you do?';
+  battle.phase = 'cmd'; message = 'どうする?';
 }
 
-const collapse = () => { battle.q = [{ t: 'You collapse...', f: () => { battle.over = 'lose'; } }]; };
+const collapse = () => { battle.q = [{ t: 'あなたは たおれた...', f: () => { battle.over = 'lose'; } }]; };
 function hit(d) {
   if (battle.guard) d = Math.ceil(d / 2);
   player.hp = Math.max(0, player.hp - d); battle.hurt = performance.now() + 300;
@@ -639,29 +644,29 @@ function actItems(en) {
   if ((a === 'repair' && en.hp > en.max * .6) || (a === 'guard' && en.guard)) a = 'attack';
   if (a === 'summon' && battle.en.length >= 3) a = 'attack';
   if (en.id !== 'B' && !en.charging && en.hp < en.max * .25 && Math.random() < .3) a = 'flee';
-  const strike = (txt, mul, after) => ({ t: () => `${en.name} ${txt} You take ${d} damage.`, f: () => { d = hit(Math.max(1, Math.round((e.atk + rnd(-1, 2) + (en.angry ? 2 : 0)) * mul))); en.angry = false; if (after) after(); } });
+  const strike = (txt, mul, after) => ({ t: () => `${en.name}の ${txt} ${d}ダメージ。`, f: () => { d = hit(Math.max(1, Math.round((e.atk + rnd(-1, 2) + (en.angry ? 2 : 0)) * mul))); en.angry = false; if (after) after(); } });
   switch (a) {
-    case 'double': return [strike('fires a burst!', .7), strike('and fires again!', .7)];
-    case 'charge': return [{ t: `${en.name} is charging power! Brace yourself!`, f: () => { en.charging = true; } }];
-    case 'slam': return [strike('unleashes a heavy blow!', 2.2, () => { en.charging = false; })];
-    case 'guard': return [{ t: `${en.name} raises a shield. Next hit is halved!`, f: () => { en.guard = true; } }];
-    case 'repair': return [{ t: () => `${en.name} repairs itself. +${d} HP.`, f: () => { d = Math.min(en.max - en.hp, Math.ceil(en.max * .25)); en.hp += d; } }];
-    case 'drain': return [strike('drains your power!', .8, () => { en.hp = Math.min(en.max, en.hp + Math.ceil(d / 2)); })];
-    case 'virus': return [{ t: `${en.name} uploads a virus! You are poisoned.`, f: () => { player.poison = 3; } }];
-    case 'summon': return [{ t: `${en.name} calls for backup!`, f: () => { const id = FLOOR_ENEMIES[curFloor][0], x = ENEMIES[id];
+    case 'double': return [strike('れんしゃ!', .7), strike('さらに うった!', .7)];
+    case 'charge': return [{ t: `${en.name}は ちからを ためている! みがまえろ!`, f: () => { en.charging = true; } }];
+    case 'slam': return [strike('つよい いちげき!', 2.2, () => { en.charging = false; })];
+    case 'guard': return [{ t: `${en.name}は ぼうぎょした。 つぎの こうげきは はんげん!`, f: () => { en.guard = true; } }];
+    case 'repair': return [{ t: () => `${en.name}は じこしゅうふく。 HP+${d}。`, f: () => { d = Math.min(en.max - en.hp, Math.ceil(en.max * .25)); en.hp += d; } }];
+    case 'drain': return [strike('ちからを すいとる!', .8, () => { en.hp = Math.min(en.max, en.hp + Math.ceil(d / 2)); })];
+    case 'virus': return [{ t: `${en.name}の ウイルス! どくに おかされた。`, f: () => { player.poison = 3; } }];
+    case 'summon': return [{ t: `${en.name}が なかまを よんだ!`, f: () => { const id = FLOOR_ENEMIES[curFloor][0], x = ENEMIES[id];
       battle.en.push({ id, e: x, name: x.name + ' +', hp: x.hp, max: x.hp, dead: false, killed: false, blink: 0, known: false, weak: false, angry: false }); } }];
-    case 'flee': return [{ t: `${en.name} short-circuits and flees!`, f: () => { en.dead = true; } }];
-    default: return [strike('attacks!', 1)];
+    case 'flee': return [{ t: `${en.name}は ショートして にげだした!`, f: () => { en.dead = true; } }];
+    default: return [strike('こうげき!', 1)];
   }
 }
 function enemyTurn(skip) {
   const it = battle.en.filter(x => !x.dead && x !== skip).map(en => ({ gen: () => en.dead ? [] : actItems(en) }));
   it.push({ gen: () => { battle.guard = false;
-    if (player.poison > 0) { player.poison--; return [{ t: 'Virus damage! You take 2 damage.', f: () => { player.hp = Math.max(0, player.hp - 2); battle.hurt = performance.now() + 300; if (player.hp <= 0) collapse(); } }]; }
+    if (player.poison > 0) { player.poison--; return [{ t: 'ウイルスで 2ダメージ。', f: () => { player.hp = Math.max(0, player.hp - 2); battle.hurt = performance.now() + 300; if (player.hp <= 0) collapse(); } }]; }
     return []; } });
   return it;
 }
-function doGuard() { battle.guard = true; queue([{ t: 'You brace yourself. Incoming damage halved!' }].concat(enemyTurn(null))); }
+function doGuard() { battle.guard = true; queue([{ t: 'みを まもった。 ダメージが はんげん!' }].concat(enemyTurn(null))); }
 
 // 戦闘終了時の経験値・ゴールド（倒した敵の合計）とレベルアップ
 function endItems(extra) {
@@ -669,11 +674,11 @@ function endItems(extra) {
   const it = [];
   if (!ks.length) return it;
   const exp = ks.reduce((a, x) => a + x.e.exp, 0), gold = ks.reduce((a, x) => a + x.e.gold, 0);
-  it.push({ t: `Gained ${exp} EXP and ${gold} credits.`, f: () => { player.exp += exp; player.gold += gold; } });
+  it.push({ t: `${exp}EXPと ${gold}クレジットを えた。`, f: () => { player.exp += exp; player.gold += gold; } });
   let lv = player.lv;
   while (player.exp + exp >= lv * lv * 10) {
     lv++;
-    it.push({ t: `Level up! You are now LV${lv}.`, f: () => { player.lv++; player.maxHp += 9; player.atk += 3; player.hp = player.maxHp; } });
+    it.push({ t: `レベルアップ! LV${lv}に なった。`, f: () => { player.lv++; player.maxHp += 9; player.atk += 3; player.hp = player.maxHp; } });
   }
   return it;
 }
@@ -682,9 +687,9 @@ function doFight(t) {
   let dmg = player.atk + rnd(0, 3), crit = false;
   if (t.weak) { dmg *= 2; crit = true; }
   if (t.guard) { dmg = Math.ceil(dmg / 2); t.guard = false; }
-  const it = [{ t: `${crit ? 'Weak point! ' : ''}You attack! ${dmg} damage to ${t.name}.`, f: () => { t.hp = Math.max(0, t.hp - dmg); t.weak = false; t.blink = performance.now() + 450; } }];
+  const it = [{ t: `${crit ? 'じゃくてん! ' : ''}こうげき! ${t.name}に ${dmg}ダメージ。`, f: () => { t.hp = Math.max(0, t.hp - dmg); t.weak = false; t.blink = performance.now() + 450; } }];
   if (t.hp - dmg <= 0) {
-    it.push({ t: `${t.name} was defeated!`, f: () => { t.dead = true; t.killed = true; } });
+    it.push({ t: `${t.name}を たおした!`, f: () => { t.dead = true; t.killed = true; } });
     if (aliveList().length - 1 === 0) { it.push(...endItems(t)); battle.over = 'win'; }
     else it.push(...enemyTurn(t));
   } else it.push(...enemyTurn(null));
@@ -694,16 +699,16 @@ function doFight(t) {
 // 話す: 成功すると敵が去る（種類によってはゴールドをくれる）。失敗すると無視されるか怒らせる
 function doTalk(t) {
   const tk = t.e.talk, roll = Math.random();
-  const it = [{ t: `You talk to ${t.name}.` }];
+  const it = [{ t: `${t.name}に はなしかけた。` }];
   if (roll < tk.rate) {
-    if (tk.kind === 'gift') it.push({ t: `${t.name} transfers ${tk.gold} credits and leaves.`, f: () => { player.gold += tk.gold; t.dead = true; } });
-    else it.push({ t: `${t.name} loses interest and wanders off.`, f: () => { t.dead = true; } });
-    if (aliveList().length - 1 === 0) { it.push({ t: 'No enemies remain.' }, ...endItems(null)); battle.over = 'peace'; }
+    if (tk.kind === 'gift') it.push({ t: `${t.name}は ${tk.gold}クレジットを わたして さった。`, f: () => { player.gold += tk.gold; t.dead = true; } });
+    else it.push({ t: `${t.name}は きょうみを うしなって さった。`, f: () => { t.dead = true; } });
+    if (aliveList().length - 1 === 0) { it.push({ t: 'てきは いなくなった。' }, ...endItems(null)); battle.over = 'peace'; }
     else it.push(...enemyTurn(t));
   } else if (roll < tk.rate + 0.4) {
-    it.push({ t: `${t.name} ignores you.` }, ...enemyTurn(null));
+    it.push({ t: `${t.name}は むしした。` }, ...enemyTurn(null));
   } else {
-    it.push({ t: `${t.name} is enraged!`, f: () => { t.angry = true; } }, ...enemyTurn(null));
+    it.push({ t: `${t.name}は いかりくるった!`, f: () => { t.angry = true; } }, ...enemyTurn(null));
   }
   queue(it);
 }
@@ -711,20 +716,20 @@ function doTalk(t) {
 // 探る: 敵のHPと攻撃力が分かり、50%で弱点を見つける（次の一撃が2倍）
 function doSearch(t) {
   const it = [
-    { t: `You study ${t.name} carefully.` },
-    { t: () => `${t.name}: HP ${t.hp}/${t.max} ATK ${t.e.atk}.`, f: () => { t.known = true; } }
+    { t: `${t.name}を かいせきした。` },
+    { t: () => `${t.name} HP${t.hp}/${t.max} ATK${t.e.atk}`, f: () => { t.known = true; } }
   ];
-  if (t.weak) it.push({ t: 'You already know its weak point.' });
-  else if (Math.random() < 0.5) it.push({ t: 'You spot a weak point! Your next hit does double damage.', f: () => { t.weak = true; } });
-  else it.push({ t: 'You find no opening.' });
+  if (t.weak) it.push({ t: 'じゃくてんは わかっている。' });
+  else if (Math.random() < 0.5) it.push({ t: 'じゃくてんを みつけた! つぎの いちげきは 2ばい!', f: () => { t.weak = true; } });
+  else it.push({ t: 'すきは みつからない。' });
   queue(it.concat(enemyTurn(null)));
 }
 
 function battleRun() {
-  if (battle.boss) return queue([{ t: 'No escape from the core!' }].concat(enemyTurn(null)));
+  if (battle.boss) return queue([{ t: 'コアからは にげられない!' }].concat(enemyTurn(null)));
   const chance = 0.6 - 0.1 * (aliveList().length - 1);
-  if (Math.random() < chance) { battle.over = 'run'; queue([{ t: 'You got away safely!' }]); }
-  else queue([{ t: "You couldn't escape!" }].concat(enemyTurn(null)));
+  if (Math.random() < chance) { battle.over = 'run'; queue([{ t: 'うまく にげきった!' }]); }
+  else queue([{ t: "にげられなかった!" }].concat(enemyTurn(null)));
 }
 
 function runAct(t) { [doFight, doTalk, doSearch][battle.act](t); }
@@ -735,7 +740,7 @@ function chooseCmd() {
   battle.act = battle.cursor;
   const al = aliveList();
   if (al.length === 1) return runAct(al[0]);
-  battle.phase = 'target'; battle.tIdx = 0; message = 'Choose a target.  [Z] OK  [X] Back';
+  battle.phase = 'target'; battle.tIdx = 0; message = 'たいしょうを えらべ。 [Z]けってい [X]もどる';
 }
 
 function battleKey(k) {
@@ -752,14 +757,14 @@ function battleKey(k) {
     if (prev) battle.tIdx = (battle.tIdx + al.length - 1) % al.length;
     else if (nxt) battle.tIdx = (battle.tIdx + 1) % al.length;
     else if (ok) runAct(al[battle.tIdx]);
-    else if (back) { battle.phase = 'cmd'; message = 'What will you do?'; }
+    else if (back) { battle.phase = 'cmd'; message = 'どうする?'; }
   }
 }
 
 function endBattle() {
   const won = battle.boss && battle.en.some(x => x.id === 'B' && x.killed);
-  battle = null; player.poison = 0; stepsSince = 0; dirty = true; message = 'You continue exploring.';
-  if (won) { MAP[player.y][player.x] = 0; message = 'SOVEREIGN is offline. The city lights flicker back on. MISSION COMPLETE!'; }
+  battle = null; player.poison = 0; stepsSince = 0; dirty = true; message = 'たんさくを つづける。';
+  if (won) { MAP[player.y][player.x] = 0; message = 'ソブリンは ていしした。 まちの あかりが もどった。 ミッション コンプリート!'; }
 }
 
 function gameOver() {
@@ -768,7 +773,7 @@ function gameOver() {
   curFloor = 0; MAP = FLOORS[0]; explored = exploredAll[0];
   player.x = START[0][0]; player.y = START[0][1]; stepsSince = 0; player.poison = 0; applyZone(); faceOpen();
   updateExplored();
-  message = 'Emergency extraction! You reboot at the entrance. Half your credits are lost.';
+  message = 'きんきゅうだっしゅつ! いりぐちで さいきどう。 クレジットが はんぶんに なった。';
   dirty = true;
 }
 
@@ -777,7 +782,7 @@ function drawBattleView() {
   renderScene(player.x, player.y, curAng);              // 現在地・向きの視界をそのまま背景に
   ctx.fillStyle = 'rgba(0,0,8,0.28)'; ctx.fillRect(x, y, w, h);   // 敵が見やすいよう少し暗く
   ctx.imageSmoothingEnabled = false;
-  const n = battle.en.length, S = n === 1 ? 5 : n === 2 ? 4 : 3, sw = 16 * S;
+  const n = battle.en.length, S = 1, sw = 16 * S;   // 敵は拡大せず等倍16x16
   const sel = battle.phase === 'target' ? aliveList()[battle.tIdx] : null;
   battle.en.forEach((en, i) => {
     if (en.dead) return;
