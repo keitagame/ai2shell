@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>SFC風 疑似3Dダンジョン (テクスチャ・滑らか回転)</title>
+<style>
+  body {
+    background-color: #080808;
+    color: #fff;
+    font-family: monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    margin: 0;
+  }
+  .stage { position: relative; width: 768px; height: 672px; border: 4px solid #333; background: #000; }
+  .stage canvas { position: absolute; left: 0; top: 0; width: 768px; height: 672px; }
+  #screen { image-rendering: pixelated; image-rendering: crisp-edges; }
+  .controls { margin-top: 10px; font-size: 13px; color: #888; }
+  .loaders { margin-top: 6px; font-size: 12px; color: #888; display: flex; gap: 14px; }
+  .loaders label { cursor: pointer; border: 1px solid #444; padding: 2px 8px; }
+  .loaders label:hover { background: #222; color: #fff; }
+  .loaders input { display: none; }
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <canvas id="screen" width="256" height="224"></canvas>
+</div>
+<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転（押しっぱなしで連続）</div>
+<div class="loaders">
+  <label>壁画像<input type="file" accept="image/*" data-key="wall"></label>
+  <label>床画像<input type="file" accept="image/*" data-key="floor"></label>
+  <label>天井画像<input type="file" accept="image/*" data-key="ceiling"></label>
+</div>
+
+<script>
+/* ===== マップ ===== */
+const MAP = [
+  [1,1,1,1,1,1,1,1,1,1],
+  [1,0,0,0,1,0,0,0,0,1],
+  [1,0,1,0,1,0,1,1,0,1],
+  [1,0,1,0,0,0,0,1,0,1],
+  [1,0,1,1,1,1,0,1,0,1],
+  [1,0,0,0,0,1,0,0,0,1],
+  [1,1,1,1,0,1,1,1,0,1],
+  [1,0,0,0,0,0,0,1,0,1],
+  [1,0,1,1,1,1,0,0,0,1],
+  [1,1,1,1,1,1,1,1,1,1]
+];
+
+/* ===== テクスチャ画像のパス（同じフォルダに置く） =====
+   読み込めない場合は自動で内蔵の手続き生成テクスチャを使います。
+   ※ file:// で直接開くと画像のピクセル読み取りがブロックされることがあります。
+     その場合は `python3 -m http.server` などで配信するか、下の「画像」ボタンで選択してください。 */
+const TEXTURE_FILES = {
+  wall:    'wall.png',
+  floor:   'floor.png',
+  ceiling: 'ceiling.png'
+};
+
+let explored = Array.from({ length: MAP.length }, () => Array(MAP[0].length).fill(false));
+let player = { x: 1, y: 1, dir: 2, steps: 0 };
+let message = "Exploring the dungeon...";
+
+const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+const DIR_NAMES = ['N', 'E', 'S', 'W'];
+const MOON_PHASES = ['NEW', '1/8', '2/8', '3/8', 'HALF', '5/8', '6/8', '7/8', 'FULL'];
+
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+// ===== 8x8 ビットマップフォント (ASCII 0x20〜0x7F, 1文字8バイト, 左端=最上位ビット) =====
+const FONT_HEX = "0000000000000000001C1C1C18180018242424000000000004263C64263C6424083E28283E0A0A3E0042A44810244A8400304828508A8C720030301020000000000102020202020100804040404040800028102800000000000010107C1010000000000000301020000000007E000000000000000000C0C00002040810204080007C42424242423E0070101010101010007E02027E40407E007E02027C02027E00424242427E0202007E40407E02027E007E40407E42427E007E020202020202007E42423C42427E007E42427E02027E0000181800001818000018180018081000040810201008040000007E007E00000020100804081020003C66061C1800183C4299A5A59E403C003E22227E424242007C42427C42427C007E40404040407E007C4242E242427C007E40407C40407E007E40407C404040007E40404642427E004242427E4242420010101010101010000202020202427E004448507E424242004040404040407E00FE9292928282820062524A46424242007E42424242427E007E42427E404040007E4242424A4472007C42427C424242007E42407E02427E00FE101010101010004242424242427E004242424448506000828282929292FE0082442810284482004242427E02023E007E02040810207E0003020202020203008040201008040200C04040404040C00008142200000000000000000000007E00600000000000000000003C027E423E0040407C42E2427C0000007E4040407E0002023E4242423E0000003C427E407E001810107C1010100000007E427E023E0040407C424242420010000010101010000400000404243C0040404244487E420010101010101010000000FE929292820000007C424242420000007E4242427E0000007C42427E400000003E42427E0200000024283020200000007E407E027E0000107C10101018000000424242423E000000424448506000000082929292FE000000422418244200000042427E023E0000007E0408107E000102020402020110101010101010100080404020404080000000003C0000000000000000000000";
+const GLYPH = 8;
+const fontAtlas = (() => {
+  const n = FONT_HEX.length / 16;
+  const c = document.createElement('canvas');
+  c.width = n * GLYPH; c.height = GLYPH;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  for (let i = 0; i < n; i++) {
+    for (let row = 0; row < 8; row++) {
+      const bits = parseInt(FONT_HEX.substr(i * 16 + row * 2, 2), 16);
+      for (let col = 0; col < 8; col++) {
+        if (bits & (0x80 >> col)) g.fillRect(i * GLYPH + col, row, 1, 1);
+      }
+    }
+  }
+  return c;
+})();
+
+// x,y は文字の左上(整数)。文字送りは8px。
+function drawText(str, x, y) {
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i) - 0x20;
+    if (code <= 0 || code >= 96) continue;   // 空白・範囲外は飛ばす
+    ctx.drawImage(fontAtlas, code * GLYPH, 0, GLYPH, GLYPH, Math.round(x + i * GLYPH), Math.round(y), GLYPH, GLYPH);
+  }
+}
+
+// 単語単位で折り返し
+function wrapText(str, maxChars) {
+  const lines = []; let line = '';
+  for (const w of str.split(' ')) {
+    if (line && (line + ' ' + w).length > maxChars) { lines.push(line); line = w; }
+    else line = line ? line + ' ' + w : w;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+const VIEW = { x: 8, y: 8, w: 168, h: 136 };
+const STAT = { x: 182, y: 8, w: 66, h: 52 };
+const MMAP = { x: 182, y: 66, w: 66, h: 78 };
+const MSG  = { x: 8, y: 150, w: 240, h: 66 };
+
+/* ===== テクスチャ ===== */
+const pack = (r, g, b) => (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >> 13)) * 1274126177 | 0; return ((h ^ (h >> 16)) >>> 0) / 4294967295; };
+
+function makeTex(w, h, fn) {
+  const data = new Uint32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data[y * w + x] = fn(x, y);
+  return { w, h, data };
+}
+
+const textures = {
+  wall: makeTex(64, 64, (x, y) => {           // レンガ
+    const row = Math.floor(y / 16);
+    const bx = (x + (row % 2) * 16) % 32;
+    if (y % 16 === 0 || bx === 0) return pack(30, 50, 56);
+    const n = hash(Math.floor((x + (row % 2) * 16) / 32), row);
+    const g = (hash(x, y) - 0.5) * 22;
+    return pack(50 + n * 30 + g, 120 + n * 30 + g, 135 + n * 25 + g);
+  }),
+  floor: makeTex(64, 64, (x, y) => {          // 石畳
+    if (x % 32 === 0 || y % 32 === 0) return pack(12, 14, 20);
+    const n = hash(Math.floor(x / 32), Math.floor(y / 32));
+    const g = (hash(x, y) - 0.5) * 18;
+    return pack(50 + n * 20 + g, 56 + n * 20 + g, 70 + n * 20 + g);
+  }),
+  ceiling: makeTex(64, 64, (x, y) => {        // 暗い格子天井
+    if (x % 32 < 2 || y % 32 < 2) return pack(10, 12, 40);
+    const g = (hash(x, y) - 0.5) * 14;
+    return pack(24 + g, 28 + g, 64 + g);
+  })
+};
+
+let dirty = true;
+
+function textureFromImage(img) {
+  const w = Math.min(img.naturalWidth, 256), h = Math.min(img.naturalHeight, 256);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0, w, h);
+  try {
+    const d = g.getImageData(0, 0, w, h);
+    return { w, h, data: new Uint32Array(d.data.buffer.slice(0)) };
+  } catch (e) {
+    return null; // file:// 等でキャンバスが汚染された場合
+  }
+}
+
+function loadTexture(key, url, quiet) {
+  const img = new Image();
+  img.onload = () => {
+    const t = textureFromImage(img);
+    if (t) { textures[key] = t; dirty = true; if (!quiet) message = `The ${key} image was loaded.`; }
+    else { message = "Could not read the image."; dirty = true; }
+  };
+  img.onerror = () => { /* 画像が無ければ内蔵テクスチャのまま */ };
+  img.src = url;
+}
+
+for (const k in TEXTURE_FILES) loadTexture(k, TEXTURE_FILES[k], true);
+
+document.querySelectorAll('.loaders input').forEach(inp => {
+  inp.addEventListener('change', () => {
+    const f = inp.files[0];
+    if (!f) return;
+    loadTexture(inp.dataset.key, URL.createObjectURL(f), false);
+    inp.value = '';
+  });
+});
+
+/* ===== ウィンドウ描画 ===== */
+function drawWindow(x, y, w, h) {
+  ctx.fillStyle = '#000820';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  ctx.strokeStyle = '#4080c0';
+  ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
+}
+
+/* ===== レイキャスト描画 ===== */
+const RW = VIEW.w - 6, RH = VIEW.h - 6;
+const frame = ctx.createImageData(RW, RH);
+const buf = new Uint32Array(frame.data.buffer);
+const FOV = 0.66;
+
+function isWall(x, y) {
+  if (y < 0 || y >= MAP.length || x < 0 || x >= MAP[0].length) return true;
+  return MAP[y][x] === 1;
+}
+
+function shadeColor(c, s) {
+  const r = ((c & 255) * s) | 0;
+  const g = (((c >> 8) & 255) * s) | 0;
+  const b = (((c >> 16) & 255) * s) | 0;
+  return (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+}
+const fog = d => Math.max(0.1, Math.min(1, 1.15 - d * 0.17));
+
+// fx,fy: マス座標(中心は+0.5)、angDeg: 連続角度(0=北, 時計回り)
+function renderScene(fx, fy, angDeg) {
+  const a = angDeg * Math.PI / 180;
+  const dirX = Math.sin(a), dirY = -Math.cos(a);
+  const plX = Math.cos(a) * FOV, plY = Math.sin(a) * FOV;
+  const posX = fx + 0.5, posY = fy + 0.5;
+  const half = RH / 2;
+
+  // 床と天井
+  const fT = textures.floor, cT = textures.ceiling;
+  for (let y = 0; y < half; y++) {
+    const rowDist = (0.5 * RH) / (half - y - 0.5);   // y: 天井側の行
+    const s = fog(rowDist);
+    const stepX = rowDist * 2 * plX / RW;
+    const stepY = rowDist * 2 * plY / RW;
+    let wx = posX + rowDist * (dirX - plX);
+    let wy = posY + rowDist * (dirY - plY);
+    const cRow = y * RW;
+    const fRow = (RH - 1 - y) * RW;
+    for (let x = 0; x < RW; x++) {
+      const u = wx - Math.floor(wx), v = wy - Math.floor(wy);
+      buf[cRow + x] = shadeColor(cT.data[((v * cT.h) | 0) * cT.w + ((u * cT.w) | 0)], s);
+      buf[fRow + x] = shadeColor(fT.data[((v * fT.h) | 0) * fT.w + ((u * fT.w) | 0)], s);
+      wx += stepX; wy += stepY;
+    }
+  }
+
+  // 壁
+  const wT = textures.wall;
+  for (let x = 0; x < RW; x++) {
+    const camX = 2 * x / RW - 1;
+    const rx = dirX + plX * camX, ry = dirY + plY * camX;
+    let mx = Math.floor(posX), my = Math.floor(posY);
+    const ddx = Math.abs(1 / (rx || 1e-9)), ddy = Math.abs(1 / (ry || 1e-9));
+    let stepX, stepY, sdx, sdy, side = 0;
+    if (rx < 0) { stepX = -1; sdx = (posX - mx) * ddx; } else { stepX = 1; sdx = (mx + 1 - posX) * ddx; }
+    if (ry < 0) { stepY = -1; sdy = (posY - my) * ddy; } else { stepY = 1; sdy = (my + 1 - posY) * ddy; }
+    for (let i = 0; i < 40; i++) {
+      if (sdx < sdy) { sdx += ddx; mx += stepX; side = 0; } else { sdy += ddy; my += stepY; side = 1; }
+      if (isWall(mx, my)) break;
+    }
+    const perp = Math.max(0.05, side === 0 ? sdx - ddx : sdy - ddy);
+    const lineH = RH / perp;
+    const top = half - lineH / 2;
+    let wallX = side === 0 ? posY + perp * ry : posX + perp * rx;
+    wallX -= Math.floor(wallX);
+    const tx = Math.min(wT.w - 1, (wallX * wT.w) | 0);
+    const s = fog(perp) * (side === 1 ? 0.72 : 1);
+    const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(RH - 1, Math.ceil(top + lineH));
+    for (let y = y0; y <= y1; y++) {
+      const ty = Math.min(wT.h - 1, Math.max(0, ((y - top) / lineH * wT.h) | 0));
+      buf[y * RW + x] = shadeColor(wT.data[ty * wT.w + tx], s);
+    }
+  }
+
+  ctx.putImageData(frame, VIEW.x + 3, VIEW.y + 3);
+}
+
+/* ===== UI ===== */
+function drawUI() {
+  drawWindow(STAT.x, STAT.y, STAT.w, STAT.h);
+  const moonIdx = Math.floor((player.steps / 4) % MOON_PHASES.length);
+  drawText('MOON', STAT.x + 6, STAT.y + 6);
+  drawText(MOON_PHASES[moonIdx], STAT.x + 6, STAT.y + 17);
+  drawText(`X:${player.x} Y:${player.y}`, STAT.x + 6, STAT.y + 28);
+  drawText(`DIR:${DIR_NAMES[player.dir]}`, STAT.x + 6, STAT.y + 39);
+
+  drawWindow(MMAP.x, MMAP.y, MMAP.w, MMAP.h);
+  const cell = 5, offsetX = MMAP.x + 8, offsetY = MMAP.y + 14;
+  for (let y = 0; y < MAP.length; y++) {
+    for (let x = 0; x < MAP[0].length; x++) {
+      if (!explored[y][x]) continue;
+      ctx.fillStyle = MAP[y][x] === 1 ? '#40a0c0' : '#102030';
+      ctx.fillRect(offsetX + x * cell, offsetY + y * cell, cell - 1, cell - 1);
+    }
+  }
+  const px = offsetX + player.x * cell + 2;
+  const py = offsetY + player.y * cell + 2;
+  ctx.fillStyle = '#ff4040';
+  ctx.fillRect(px - 1, py - 1, 3, 3);
+  ctx.fillStyle = '#ffff00';
+  ctx.fillRect(px + DIRS[player.dir][0] * 2, py + DIRS[player.dir][1] * 2, 1, 1);
+
+  drawWindow(MSG.x, MSG.y, MSG.w, MSG.h);
+  wrapText(message, 28).slice(0, 5).forEach((ln, i) => drawText(ln, MSG.x + 8, MSG.y + 8 + i * 11));
+}
+
+function drawAll(fx, fy, ang) {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawWindow(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+  renderScene(fx, fy, ang);
+  drawUI();
+}
+
+/* ===== アニメーション ===== */
+const easeInOutSine = t => -(Math.cos(Math.PI * t) - 1) / 2;
+const easeInOutCubic = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+let curAng = player.dir * 90;
+const anim = { active: false };
+
+function updateExplored() {
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const nx = player.x + dx, ny = player.y + dy;
+    if (ny >= 0 && ny < MAP.length && nx >= 0 && nx < MAP[0].length) explored[ny][nx] = true;
+  }
+}
+
+function start(a) {
+  Object.assign(anim, a, { active: true, start: performance.now() });
+}
+
+function doMove(sign) {
+  const nx = player.x + DIRS[player.dir][0] * sign;
+  const ny = player.y + DIRS[player.dir][1] * sign;
+  if (!isWall(nx, ny)) {
+    message = sign > 0 ? "You moved forward." : "You stepped back.";
+    start({ type: 'move', dur: 380, ease: easeInOutSine, nx, ny });
+  } else {
+    message = sign > 0 ? "Ouch! You hit the wall." : "There is a wall behind you.";
+    start({ type: 'bump', dur: 240, sign });
+  }
+}
+
+function doTurn(sign) {
+  message = sign > 0 ? "You turned right." : "You turned left.";
+  start({ type: 'turn', dur: 420, ease: easeInOutCubic, sign, fromAng: curAng });
+}
+
+function actFromKeys() {
+  if (keys.has('arrowup') || keys.has('w')) doMove(1);
+  else if (keys.has('arrowdown') || keys.has('s')) doMove(-1);
+  else if (keys.has('arrowleft') || keys.has('a')) doTurn(-1);
+  else if (keys.has('arrowright') || keys.has('d')) doTurn(1);
+}
+
+function loop(ts) {
+  if (!anim.active) actFromKeys();
+
+  if (anim.active) {
+    const t = Math.min(1, (ts - anim.start) / anim.dur);
+    let fx = player.x, fy = player.y, ang = curAng;
+
+    if (anim.type === 'move') {
+      const e = anim.ease(t);
+      fx = player.x + (anim.nx - player.x) * e;
+      fy = player.y + (anim.ny - player.y) * e;
+    } else if (anim.type === 'turn') {
+      ang = anim.fromAng + anim.sign * 90 * anim.ease(t);
+    } else if (anim.type === 'bump') {
+      const off = Math.sin(t * Math.PI) * 0.1 * anim.sign;
+      fx = player.x + DIRS[player.dir][0] * off;
+      fy = player.y + DIRS[player.dir][1] * off;
+    }
+    drawAll(fx, fy, ang);
+
+    if (t >= 1) {
+      if (anim.type === 'move') {
+        player.x = anim.nx; player.y = anim.ny; player.steps++;
+        updateExplored();
+      } else if (anim.type === 'turn') {
+        player.dir = (player.dir + anim.sign + 4) % 4;
+        curAng = player.dir * 90;
+      }
+      anim.active = false;
+      dirty = true;
+    }
+  } else if (dirty) {
+    drawAll(player.x, player.y, curAng);
+    dirty = false;
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ===== 入力 ===== */
+const keys = new Set();
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) {
+    e.preventDefault();
+    keys.add(k);
+  }
+});
+window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+window.addEventListener('blur', () => keys.clear());
+
+updateExplored();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
