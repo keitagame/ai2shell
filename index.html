@@ -30,7 +30,7 @@
 <div class="stage">
   <canvas id="screen" width="256" height="224"></canvas>
 </div>
-<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定（ドアは正面で前進すると開く）</div>
+<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定（ドアは正面で前進すると開く）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定 [X] 戻る ／ FIGHT=攻撃 TALK=話す SEARCH=探る RUN=逃げる</div>
 <div class="loaders">
   <label>壁画像<input type="file" accept="image/*" data-key="wall"></label>
   <label>床画像<input type="file" accept="image/*" data-key="floor"></label>
@@ -479,12 +479,15 @@ function afterStep() {
 // スプライト文字: . =透明、他は col の色
 const ENEMIES = {
   0: { name: '0', hp: 10, atk: 3, exp: 4, gold: 3,
+    talk: { rate: 0.40, kind: 'gift', gold: 5 },
     col: { k: '#101810', g: '#40c060', l: '#a0f0b0', d: '#208040', w: '#ffffff' },
     spr: ["................", "................", ".....kkkkkk.....", "...kkggggggkk...", "..kgglllgggggk..", ".kgglllggggggggk", ".kggllgggggggggk", "kggggggggggggggk", "kgggwwgggggwwggk", "kgggwkgggggwkggk", "kggggggkkkgggggk", "kgggggggggggggdk", "kdgggggggggggddk", ".kddddddddddddk.", "..kkkkkkkkkkkk..", "................"] },
   1: { name: '1', hp: 9, atk: 4, exp: 5, gold: 4,
+    talk: { rate: 0.30, kind: 'leave' },
     col: { k: '#181018', p: '#8060a0', r: '#ff4040', w: '#ffffff' },
     spr: ["................", "................", ".....k....k.....", ".....kk..kk.....", "....kppkkppk....", "....kppppppk....", "kk..kprpprpk..kk", "kpk.kppppppk.kpk", "kppkkpwppwpkkppk", "kpppkkkppkkkpppk", "kpppk..kk..kpppk", "kpk..........kpk", "k..............k", "................", "................", "................"] },
   2: { name: '2', hp: 22, atk: 7, exp: 12, gold: 9,
+    talk: { rate: 0.15, kind: 'leave' },
     col: { k: '#101010', w: '#e8e8e0', r: '#ff3030' },
     spr: ["................", ".....kkkkkk.....", "...kkwwwwwwkk...", "..kwwwwwwwwwwk..", "..kwwwwwwwwwwk..", ".kwwwwwwwwwwwwk.", ".kwwkkkwwkkkwwk.", ".kwkkkkwwkkkkwk.", ".kwkkrkwwkrkkwk.", ".kwwwkkwwkkwwwk.", "..kwwwwkkwwwwk..", "...kwwwwwwwwk...", "...kwkwkwkwkwk..", "....kkkkkkkkk...", "................", "................"] }
 };
@@ -518,60 +521,143 @@ enemyInput.addEventListener('change', () => {
 
 function startBattle() {
   const ids = FLOOR_ENEMIES[Math.min(curFloor, FLOOR_ENEMIES.length - 1)];
-  const e = ENEMIES[ids[rnd(0, ids.length - 1)]];
+  const r = Math.random();
+  const n = curFloor === 0 ? (r < 0.45 ? 1 : r < 0.85 ? 2 : 3) : (r < 0.25 ? 1 : r < 0.6 ? 2 : 3);
+  const list = [];
+  for (let i = 0; i < n; i++) {
+    const id = ids[rnd(0, ids.length - 1)], e = ENEMIES[id];
+    list.push({ id, e, name: e.name, hp: e.hp, max: e.hp, dead: false, killed: false, blink: 0, known: false, weak: false, angry: false });
+  }
+  // 同じ種類が複数いるときは A/B/C を付ける
+  const cnt = {}, seen = {};
+  list.forEach(en => { cnt[en.id] = (cnt[en.id] || 0) + 1; });
+  list.forEach(en => { if (cnt[en.id] > 1) { seen[en.id] = (seen[en.id] || 0) + 1; en.name = `${en.e.name} ${'ABC'[seen[en.id] - 1]}`; } });
   keys.clear();
-  battle = { e, hp: e.hp, phase: 'msg', cursor: 0, q: [], over: null, hide: false, blink: 0, hurt: 0 };
-  queue([{ t: `${e.name} appears!` }]);
+  battle = { en: list, phase: 'msg', cursor: 0, act: 0, tIdx: 0, q: [], over: null, hurt: 0 };
+  queue([{ t: n === 1 ? `${list[0].name} appears!` : `${list.map(x => x.name).join(', ')} appear!` }]);
 }
+
+const CMDS = ['FIGHT', 'TALK', 'SEARCH', 'RUN'];
+const aliveList = () => battle.en.filter(x => !x.dead);
 
 function queue(items) { battle.q = items; battle.phase = 'msg'; next(); }
 
+// it.t は文字列か関数。f を先に実行してから表示する
 function next() {
-  if (battle.q.length) { const it = battle.q.shift(); message = it.t; if (it.f) it.f(); return; }
+  if (battle.q.length) {
+    const it = battle.q.shift();
+    if (it.f) it.f();
+    message = typeof it.t === 'function' ? it.t() : it.t;
+    return;
+  }
   if (battle.over === 'lose') return gameOver();
   if (battle.over) return endBattle();
   battle.phase = 'cmd'; message = 'What will you do?';
 }
 
-function enemyTurn() {
-  const e = battle.e, d = Math.max(1, e.atk + rnd(-1, 2));
-  const it = [{ t: `${e.name} attacks! You take ${d} damage.`, f: () => { player.hp = Math.max(0, player.hp - d); battle.hurt = performance.now() + 300; } }];
-  if (player.hp - d <= 0) it.push({ t: 'You collapse...', f: () => { battle.over = 'lose'; } });
-  return it;
+function enemyAttackItem(en) {
+  let d = 0;
+  return {
+    t: () => `${en.name} attacks! You take ${d} damage.`,
+    f: () => {
+      d = Math.max(1, en.e.atk + rnd(-1, 2) + (en.angry ? 2 : 0));
+      en.angry = false;
+      player.hp = Math.max(0, player.hp - d);
+      battle.hurt = performance.now() + 300;
+      if (player.hp <= 0) battle.q = [{ t: 'You collapse...', f: () => { battle.over = 'lose'; } }];
+    }
+  };
 }
+// skip: このターンに倒される／去る敵は攻撃しない
+function enemyTurn(skip) { return battle.en.filter(x => !x.dead && x !== skip).map(enemyAttackItem); }
 
-function winItems() {
-  const e = battle.e;
-  const it = [
-    { t: `${e.name} was defeated!`, f: () => { battle.hide = true; } },
-    { t: `Gained ${e.exp} EXP and ${e.gold} gold.`, f: () => { player.exp += e.exp; player.gold += e.gold; } }
-  ];
-  let exp = player.exp + e.exp, lv = player.lv;
-  while (exp >= lv * 10) {
+// 戦闘終了時の経験値・ゴールド（倒した敵の合計）とレベルアップ
+function endItems(extra) {
+  const ks = battle.en.filter(x => x.killed || x === extra);
+  const it = [];
+  if (!ks.length) return it;
+  const exp = ks.reduce((a, x) => a + x.e.exp, 0), gold = ks.reduce((a, x) => a + x.e.gold, 0);
+  it.push({ t: `Gained ${exp} EXP and ${gold} gold.`, f: () => { player.exp += exp; player.gold += gold; } });
+  let lv = player.lv;
+  while (player.exp + exp >= lv * 10) {
     lv++;
     it.push({ t: `Level up! You are now LV${lv}.`, f: () => { player.lv++; player.maxHp += 6; player.atk += 2; player.hp = player.maxHp; } });
   }
-  battle.over = 'win';
   return it;
 }
 
-function battleFight() {
-  const e = battle.e, dmg = player.atk + rnd(0, 3);
-  const it = [{ t: `You attack! ${dmg} damage to ${e.name}.`, f: () => { battle.hp = Math.max(0, battle.hp - dmg); battle.blink = performance.now() + 450; } }];
-  queue(it.concat(battle.hp - dmg <= 0 ? winItems() : enemyTurn()));
+function doFight(t) {
+  let dmg = player.atk + rnd(0, 3), crit = false;
+  if (t.weak) { dmg *= 2; crit = true; }
+  const it = [{ t: `${crit ? 'Weak point! ' : ''}You attack! ${dmg} damage to ${t.name}.`, f: () => { t.hp = Math.max(0, t.hp - dmg); t.weak = false; t.blink = performance.now() + 450; } }];
+  if (t.hp - dmg <= 0) {
+    it.push({ t: `${t.name} was defeated!`, f: () => { t.dead = true; t.killed = true; } });
+    if (aliveList().length - 1 === 0) { it.push(...endItems(t)); battle.over = 'win'; }
+    else it.push(...enemyTurn(t));
+  } else it.push(...enemyTurn(null));
+  queue(it);
+}
+
+// 話す: 成功すると敵が去る（種類によってはゴールドをくれる）。失敗すると無視されるか怒らせる
+function doTalk(t) {
+  const tk = t.e.talk, roll = Math.random();
+  const it = [{ t: `You talk to ${t.name}.` }];
+  if (roll < tk.rate) {
+    if (tk.kind === 'gift') it.push({ t: `${t.name} hands you ${tk.gold} gold and leaves.`, f: () => { player.gold += tk.gold; t.dead = true; } });
+    else it.push({ t: `${t.name} loses interest and wanders off.`, f: () => { t.dead = true; } });
+    if (aliveList().length - 1 === 0) { it.push({ t: 'No enemies remain.' }, ...endItems(null)); battle.over = 'peace'; }
+    else it.push(...enemyTurn(t));
+  } else if (roll < tk.rate + 0.4) {
+    it.push({ t: `${t.name} ignores you.` }, ...enemyTurn(null));
+  } else {
+    it.push({ t: `${t.name} is enraged!`, f: () => { t.angry = true; } }, ...enemyTurn(null));
+  }
+  queue(it);
+}
+
+// 探る: 敵のHPと攻撃力が分かり、50%で弱点を見つける（次の一撃が2倍）
+function doSearch(t) {
+  const it = [
+    { t: `You study ${t.name} carefully.` },
+    { t: () => `${t.name}: HP ${t.hp}/${t.max} ATK ${t.e.atk}.`, f: () => { t.known = true; } }
+  ];
+  if (t.weak) it.push({ t: 'You already know its weak point.' });
+  else if (Math.random() < 0.5) it.push({ t: 'You spot a weak point! Your next hit does double damage.', f: () => { t.weak = true; } });
+  else it.push({ t: 'You find no opening.' });
+  queue(it.concat(enemyTurn(null)));
 }
 
 function battleRun() {
-  if (Math.random() < 0.6) { battle.over = 'run'; queue([{ t: 'You got away safely!' }]); }
-  else queue([{ t: "You couldn't escape!" }].concat(enemyTurn()));
+  const chance = 0.6 - 0.1 * (aliveList().length - 1);
+  if (Math.random() < chance) { battle.over = 'run'; queue([{ t: 'You got away safely!' }]); }
+  else queue([{ t: "You couldn't escape!" }].concat(enemyTurn(null)));
+}
+
+function runAct(t) { [doFight, doTalk, doSearch][battle.act](t); }
+
+function chooseCmd() {
+  if (battle.cursor === 3) return battleRun();
+  battle.act = battle.cursor;
+  const al = aliveList();
+  if (al.length === 1) return runAct(al[0]);
+  battle.phase = 'target'; battle.tIdx = 0; message = 'Choose a target.  [Z] OK  [X] Back';
 }
 
 function battleKey(k) {
   const ok = k === ' ' || k === 'enter' || k === 'z';
+  const back = k === 'x' || k === 'escape' || k === 'backspace';
+  const prev = ['arrowup', 'arrowleft', 'w', 'a'].includes(k), nxt = ['arrowdown', 'arrowright', 's', 'd'].includes(k);
   if (battle.phase === 'msg') { if (ok) next(); }
   else if (battle.phase === 'cmd') {
-    if (['arrowup', 'arrowdown', 'w', 's'].includes(k)) battle.cursor ^= 1;
-    else if (ok) battle.cursor === 0 ? battleFight() : battleRun();
+    if (prev) battle.cursor = (battle.cursor + CMDS.length - 1) % CMDS.length;
+    else if (nxt) battle.cursor = (battle.cursor + 1) % CMDS.length;
+    else if (ok) chooseCmd();
+  } else if (battle.phase === 'target') {
+    const al = aliveList();
+    if (prev) battle.tIdx = (battle.tIdx + al.length - 1) % al.length;
+    else if (nxt) battle.tIdx = (battle.tIdx + 1) % al.length;
+    else if (ok) runAct(al[battle.tIdx]);
+    else if (back) { battle.phase = 'cmd'; message = 'What will you do?'; }
   }
 }
 
@@ -588,32 +674,43 @@ function gameOver() {
 }
 
 function drawBattleView() {
-  const x = VIEW.x + 3, y = VIEW.y + 3, w = VIEW.w - 6, h = VIEW.h - 6, S = 5, now = performance.now();
+  const x = VIEW.x + 3, y = VIEW.y + 3, w = VIEW.w - 6, h = VIEW.h - 6, now = performance.now();
   renderScene(player.x, player.y, curAng);              // 現在地・向きの視界をそのまま背景に
   ctx.fillStyle = 'rgba(0,0,8,0.28)'; ctx.fillRect(x, y, w, h);   // 敵が見やすいよう少し暗く
-  const e = battle.e;
-  const nw = e.name.length * 8 + 8;
-  ctx.fillStyle = 'rgba(0,0,24,0.7)'; ctx.fillRect(x + Math.floor((w - nw) / 2), y + 4, nw, 12);
-  drawText(e.name, x + Math.floor((w - e.name.length * 8) / 2), y + 6);
-  const blinkOff = battle.blink > now && Math.floor(now / 70) % 2 === 0;
-  if (!battle.hide && !blinkOff) {
-    ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.fillRect(x + Math.floor(w / 2) - 30, y + 100, 60, 3);
-    ctx.fillRect(x + Math.floor(w / 2) - 22, y + 103, 44, 2);
-    ctx.drawImage(e.img, x + Math.floor((w - 16 * S) / 2), y + 22, 16 * S, 16 * S);
-  }
+  ctx.imageSmoothingEnabled = false;
+  const n = battle.en.length, S = n === 1 ? 5 : n === 2 ? 4 : 3, sw = 16 * S;
+  const sel = battle.phase === 'target' ? aliveList()[battle.tIdx] : null;
+  battle.en.forEach((en, i) => {
+    if (en.dead) return;
+    const cx = x + Math.floor((i + 0.5) * w / n), top = y + 102 - sw;
+    if (!(en.blink > now && Math.floor(now / 70) % 2 === 0)) {
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(cx - Math.floor(sw * 0.5), y + 100, sw, 3);
+      ctx.fillRect(cx - Math.floor(sw * 0.38), y + 103, Math.floor(sw * 0.76), 2);
+      ctx.drawImage(en.e.img, cx - sw / 2, top, sw, sw);
+    }
+    // 名前（探った敵はHPも表示）
+    const hpStr = `${en.hp}/${en.max}`;
+    const pw = Math.max(en.name.length, en.known ? hpStr.length : 0) * 8 + 8;
+    ctx.fillStyle = 'rgba(0,0,24,0.75)'; ctx.fillRect(cx - Math.floor(pw / 2), y + 105, pw, en.known ? 21 : 12);
+    drawText(en.name, cx - en.name.length * 4, y + 107);
+    if (en.known) drawText(hpStr, cx - hpStr.length * 4, y + 116);
+    // ターゲットカーソル
+    if (en === sel && Math.floor(now / 250) % 2 === 0) {
+      ctx.fillStyle = '#ffff40';
+      for (let r = 0; r < 4; r++) ctx.fillRect(cx - 3 + r, top - 8 + r, 7 - 2 * r, 1);
+    }
+  });
   if (battle.hurt > now) { ctx.fillStyle = 'rgba(255,0,0,0.35)'; ctx.fillRect(x, y, w, h); }
 }
 
 function drawBattleMenu() {
   const x = MMAP.x, y = MMAP.y;
-  drawText('FIGHT', x + 18, y + 8);
-  drawText('RUN', x + 18, y + 20);
-  if (battle.phase === 'cmd') drawText('>', x + 8, y + 8 + battle.cursor * 12);
-  drawText('EXP', x + 8, y + 38);
-  drawText(`${player.exp}/${player.lv * 10}`, x + 8, y + 48);
-  drawText(`G:${player.gold}`, x + 8, y + 62);
+  CMDS.forEach((c, i) => drawText(c, x + 12, y + 6 + i * 10));
+  if (battle.phase === 'cmd' || battle.phase === 'target') drawText('>', x + 4, y + 6 + battle.cursor * 10);
+  drawText('EXP', x + 8, y + 48);
+  drawText(`${player.exp}/${player.lv * 10}`, x + 8, y + 57);
+  drawText(`G:${player.gold}`, x + 8, y + 66);
 }
 
 /* ===== 入力 ===== */
@@ -621,7 +718,7 @@ const keys = new Set();
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (battle) {
-    if (['arrowup', 'arrowdown', 'w', 's', ' ', 'enter', 'z'].includes(k)) e.preventDefault();
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' ', 'enter', 'z', 'x', 'escape', 'backspace'].includes(k)) e.preventDefault();
     if (!e.repeat) battleKey(k);
     return;
   }
