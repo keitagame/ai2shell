@@ -30,7 +30,7 @@
 <div class="stage">
   <canvas id="screen" width="256" height="224"></canvas>
 </div>
-<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定（ドアは正面で前進すると開く／光るパッド=HP回復）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定 [X] 戻る ／ ATTACK=攻撃 TALK=交渉 SCAN=解析 GUARD=防御(被ダメ半減) FLEE=逃走</div>
+<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定 [I/Tab] インベントリ（ドアは正面で前進すると開く／光るパッド=HP回復）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定 [X] 戻る ／ ATTACK=攻撃 TALK=交渉(説得/威嚇/ワイロ/贈り物・性格で効果が変わる) SCAN=解析(性格が分かる) ITEM=道具 GUARD=防御 FLEE=逃走</div>
 <div class="loaders">
   <label>壁画像<input type="file" accept="image/*" data-key="wall"></label>
   <label>床画像<input type="file" accept="image/*" data-key="floor"></label>
@@ -130,7 +130,7 @@ const TEXTURE_FILES = {
 
 const exploredAll = FLOORS.map(m => m.map(r => r.map(() => false)));
 let explored = exploredAll[0];
-let player = { x: START[0][0], y: START[0][1], dir: 2, steps: 0, poison: 0, hp: 30, maxHp: 30, atk: 6, lv: 1, exp: 0, gold: 0 };
+let player = { x: START[0][0], y: START[0][1], dir: 2, steps: 0, poison: 0, hp: 30, maxHp: 30, baseMax: 30, atk: 6, inv: { pack: 2, detox: 1 }, equip: { weapon: 'pipe', armor: null, acc: null }, lv: 1, exp: 0, gold: 0 };
 let battle = null, stepsSince = 0;
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 let message = 'ゾーン1 ガードシタ スラムガイ。 かいだんを さがして おりよう。';
@@ -392,8 +392,8 @@ function drawMinimap() {
 function drawUI() {
   drawWindow(STAT.x, STAT.y, STAT.w, STAT.h);
   drawText(`LV${player.lv} Z${curFloor + 1}`, STAT.x + 6, STAT.y + 6);
-  drawText(`HP${player.hp}/${player.maxHp}`, STAT.x + 6, STAT.y + 17);
-  drawText(`X:${player.x} Y:${player.y}`, STAT.x + 6, STAT.y + 28);
+  drawText((t => t.length > 7 ? t.slice(2) : t)(`HP${player.hp}/${player.maxHp}`), STAT.x + 6, STAT.y + 17);   // 3桁/3桁のときはHPの文字を省く
+  drawText(`X${player.x}Y${player.y}`, STAT.x + 6, STAT.y + 28);
   drawText(`${DIR_NAMES[player.dir]} ${clock()}`, STAT.x + 6, STAT.y + 39);
 
   drawWindow(MMAP.x, MMAP.y, MMAP.w, MMAP.h);
@@ -404,6 +404,7 @@ function drawUI() {
 }
 
 function drawAll(fx, fy, ang) {
+  if (inv) return drawInventory();
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawWindow(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
@@ -458,7 +459,7 @@ function actFromKeys() {
 }
 
 function loop(ts) {
-  if (!anim.active && !battle) actFromKeys();
+  if (!anim.active && !battle && !inv) actFromKeys();
 
   if (anim.active) {
     const t = Math.min(1, (ts - anim.start) / anim.dur);
@@ -531,6 +532,139 @@ function afterStep() {
   }
 }
 
+/* ===== アイテム・装備 ===== */
+// k: use=消耗品 junk=ガラクタ(贈り物用) weapon/armor/acc=装備。gv/tag=交渉で贈ったときの価値と種類
+const ITEMS = {
+  pack:  { n: 'ほきゅうパック', k: 'use', heal: 20, gv: 8, tag: 'tech', d: 'HPを 20 かいふくする。' },
+  mega:  { n: 'メガパック', k: 'use', heal: 60, gv: 18, tag: 'rare', d: 'HPを 60 かいふくする。' },
+  nano:  { n: 'ナノマシン', k: 'use', heal: 999, gv: 30, tag: 'rare', d: 'HPを ぜんかいふくする。' },
+  bar:   { n: 'エナジーバー', k: 'use', heal: 8, gv: 14, tag: 'food', d: 'HPを 8 かいふく。 たべものは あいてに にんき。' },
+  detox: { n: 'デトックス', k: 'use', cure: 1, gv: 8, tag: 'tech', d: 'ウイルスを じょきょする。' },
+  emp:   { n: 'EMPだん', k: 'use', emp: 15, gv: 10, tag: 'tech', d: 'せんとうちゅう てきぜんたいに 15ダメージ。' },
+  chip:  { n: 'ジャンクチップ', k: 'junk', gv: 12, tag: 'junk', d: 'ガラクタ。 だれかへの おくりものに。' },
+  pipe:  { n: 'パイプ', k: 'weapon', atk: 1 }, baton: { n: 'スタンバトン', k: 'weapon', atk: 3 },
+  blade: { n: 'ブレード', k: 'weapon', atk: 6 }, plasma: { n: 'プラズマカッター', k: 'weapon', atk: 10 },
+  jacket: { n: 'ジャケット', k: 'armor', def: 1 }, vest: { n: 'ぼうだんベスト', k: 'armor', def: 2 },
+  coat:  { n: 'ナノコート', k: 'armor', def: 4 }, plate: { n: 'フルアーマー', k: 'armor', def: 7 },
+  visor: { n: 'スキャナ', k: 'acc', talk: 8 }, cell: { n: 'メガバッテリー', k: 'acc', hp: 15 }, glove: { n: 'パワーグローブ', k: 'acc', atk: 2 }
+};
+const EQ = ['weapon', 'armor', 'acc'], SLOTN = { weapon: 'ぶき', armor: 'ぼうぐ', acc: 'アクセ' };
+const STATN = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'HP'], ['talk', 'TALK']];
+const LOOT = [['pack', 'pack', 'bar', 'detox', 'chip', 'baton', 'jacket'], ['pack', 'bar', 'emp', 'chip', 'baton', 'vest', 'visor', 'glove'],
+  ['mega', 'mega', 'emp', 'detox', 'blade', 'vest', 'coat', 'cell', 'visor'], ['mega', 'nano', 'emp', 'blade', 'plasma', 'coat', 'plate', 'cell', 'glove']];
+const give = (id, n = 1) => { player.inv[id] = (player.inv[id] || 0) + n; };
+const take = id => { if (--player.inv[id] <= 0) delete player.inv[id]; };
+const eqSum = k => EQ.reduce((a, s) => a + ((player.equip[s] && ITEMS[player.equip[s]][k]) || 0), 0);
+const atkT = () => player.atk + eqSum('atk'), defT = () => eqSum('def'), talkT = () => eqSum('talk');
+const recalc = () => { player.maxHp = player.baseMax + eqSum('hp'); player.hp = Math.min(player.hp, player.maxHp); };
+function equip(id) { const s = ITEMS[id].k, o = player.equip[s]; take(id); if (o) give(o); player.equip[s] = id; recalc(); }
+function unequip(s) { const o = player.equip[s]; if (!o) return; give(o); player.equip[s] = null; recalc(); }
+const tierOf = e => e.hp < 20 ? 0 : e.hp < 45 ? 1 : e.hp < 80 ? 2 : 3;
+const pickLoot = en => { const L = LOOT[tierOf(en.e)]; return L[rnd(0, L.length - 1)]; };
+function dropItem(en) { const id = pickLoot(en); return { t: `${en.name}は ${ITEMS[id].n}を おとした!`, f: () => give(id) }; }
+
+/* ===== インベントリ画面 ===== */
+let inv = null;
+function openInv(mode) {
+  keys.clear(); dirty = true;
+  inv = { mode, cur: 0, msg: mode === 'gift' ? 'わたす アイテムを えらべ。 [Z]けってい [X]もどる' : mode === 'battle' ? 'つかう アイテムを えらべ。 [Z]けってい [X]もどる' : '[Z]つかう・そうび・はずす [X]とじる' };
+}
+function closeInv() {
+  const m = inv.mode; inv = null; dirty = true;
+  message = battle ? (m === 'gift' ? 'なにを わたす?' : 'どうする?') : 'たんさくを つづける。';
+}
+function invList() {
+  const l = [];
+  if (inv.mode === 'field') EQ.forEach(s => l.push({ slot: s }));
+  Object.keys(player.inv).forEach(id => { const k = ITEMS[id].k; if (inv.mode === 'field' || k === 'use' || (inv.mode === 'gift' && k === 'junk')) l.push({ id }); });
+  return l;
+}
+function useItem(id) {
+  const it = ITEMS[id], bt = inv.mode === 'battle', m = t => { inv.msg = t; };
+  if (it.k === 'junk') return m('つかいみちが ない。 だれかに あげよう。');
+  if (it.k !== 'use') { equip(id); return m(`${it.n}を そうびした。`); }
+  let txt, f;
+  if (it.heal) { const d = Math.min(player.maxHp - player.hp, it.heal); if (!d) return m('HPは まんたんだ。'); txt = `${it.n}を つかった。 HP+${d}。`; f = () => { player.hp += d; }; }
+  else if (it.cure) { if (!player.poison) return m('ウイルスには かんせんして いない。'); txt = `${it.n}で ウイルスを じょきょした。`; f = () => { player.poison = 0; }; }
+  else {
+    if (!bt) return m('せんとうちゅうに つかう アイテムだ。');
+    txt = `${it.n}が ばくはつ! てきぜんたいに ${it.emp}ダメージ。`;
+    f = () => battle.en.forEach(en => { if (en.dead) return; en.hp = Math.max(0, en.hp - it.emp); en.blink = performance.now() + 450; if (!en.hp) { en.dead = true; en.killed = true; } });
+  }
+  take(id);
+  if (!bt) { f(); return m(txt); }
+  closeInv(); queue([{ t: txt, f }, { gen: () => aliveList().length ? enemyTurn(null) : [] }]);
+}
+function invKey(k) {
+  const l = invList(), n = l.length, ok = k === ' ' || k === 'enter' || k === 'z', back = ['x', 'escape', 'backspace', 'i', 'tab'].includes(k);
+  if (n && (k === 'arrowup' || k === 'w')) inv.cur = (inv.cur + n - 1) % n;
+  else if (n && (k === 'arrowdown' || k === 's')) inv.cur = (inv.cur + 1) % n;
+  else if (back) return closeInv();
+  else if (ok && n) {
+    const e = l[inv.cur];
+    if (e.slot) { const o = player.equip[e.slot]; if (o) { inv.msg = `${ITEMS[o].n}を はずした。`; unequip(e.slot); } }
+    else if (inv.mode === 'gift') { closeInv(); return doNeg(3, e.id); }
+    else useItem(e.id);
+  }
+  if (inv) inv.cur = Math.max(0, Math.min(inv.cur, invList().length - 1));
+  dirty = true;
+}
+function drawInventory() {
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 256, 224);
+  drawWindow(8, 8, 240, 40);
+  drawText(`LV${player.lv} HP${player.hp}/${player.maxHp} CR:${player.gold}`, 16, 16);
+  drawText(`ATK:${atkT()} DEF:${defT()} TALK+${talkT()}`, 16, 29);
+  drawWindow(8, 52, 148, 120); drawWindow(160, 52, 88, 120);
+  const l = invList(), R = 10, top = Math.min(Math.max(0, inv.cur - 4), Math.max(0, l.length - R));
+  if (!l.length) drawText('もちものが ない。', 22, 60);
+  l.slice(top, top + R).forEach((e, j) => {
+    const y = 60 + j * 11;
+    if (top + j === inv.cur) drawText('>', 14, y);
+    drawText(e.slot ? `${SLOTN[e.slot]}:${player.equip[e.slot] ? ITEMS[player.equip[e.slot]].n : '-'}` : `${ITEMS[e.id].n} x${player.inv[e.id]}`, 22, y);
+  });
+  const e = l[inv.cur], it = e && (e.slot ? player.equip[e.slot] && ITEMS[player.equip[e.slot]] : ITEMS[e.id]);
+  if (it) {
+    const L = [it.n];
+    STATN.forEach(([k, nm]) => { if (it[k]) L.push(`${nm}+${it[k]}`); });
+    if (EQ.includes(it.k) && !e.slot) {
+      const c = ITEMS[player.equip[it.k]] || {};
+      const df = STATN.map(([k, nm]) => [nm, (it[k] || 0) - (c[k] || 0)]).filter(x => x[1]).map(([nm, v]) => `${nm}${v > 0 ? '+' : ''}${v}`).join(' ');
+      L.push('いまとの さ', ...wrapText(df || 'かわらない', 9));
+    }
+    if (it.d) L.push(...wrapText(it.d, 9));
+    L.slice(0, 10).forEach((ln, i) => drawText(ln, 166, 60 + i * 11));
+  }
+  drawWindow(8, 176, 240, 40);
+  wrapText(inv.msg, 28).slice(0, 3).forEach((ln, i) => drawText(ln, 16, 182 + i * 11));
+}
+
+/* ===== 敵の性格と交渉 ===== */
+// d: [せっとく, おどす, ワイロ, おくりもの(基本値)]  like: 好みの贈り物の種類
+const PERS = {
+  curious: { name: 'こうきしん', d: [22, -12, 10, 10], like: 'tech',
+    hello: 'ピピ? なに それ きになる!|ニンゲン? めずらしい データ だ!', good: 'ほう! それは おもしろい!|もっと おしえて ほしい!', mid: 'ふむ... すこし きになる。', bad: 'つまらない。 きょうみ ない。',
+    low: 'まって! まだ しらべたい!', win: 'もう じゅうぶん だ。 たんさくに もどる。 これ あげる。', deaf: 'ノイズ ばかり。 きこえない!' },
+  timid: { name: 'おくびょう', d: [14, 32, 8, 8], like: 'food',
+    hello: 'ヒッ! こないで...|こわいよ... でも しごと だから...', good: 'う うん。 わかった...|ほんとに ひどい こと しない?', mid: 'で でも... まだ こわい...', bad: 'うわあ! よけいに こわい!',
+    low: 'ひぃ! もう やめて!', win: 'もう いい。 にげる。 これ あげる!', deaf: 'きこえない きこえない!' },
+  greedy: { name: 'よくばり', d: [6, -10, 40, 8], like: 'rare',
+    hello: 'クレジットの におい が する ぜ。|いい カモ が きたな。', good: 'ヒヒ! わかってる じゃ ねえか!|はなしが はやい ぜ。', mid: 'もう ちょい ほしい ところ だな。', bad: 'ケチくさい! はなしに ならん!',
+    low: 'ま まて! わけまえ やる から!', win: 'ちっ いい とりひき だ。 みのがす ぜ。', deaf: 'かねの はなし しか きかねえ!' },
+  proud: { name: 'プライド', d: [26, -28, -18, 6], like: 'rare',
+    hello: 'ここを とおる つもり か? みのほど しれ。|いい どきょう だ。 かかって こい。', good: 'ほう... すこしは わかる やつ だ。|けいいは うけとって おく。', mid: 'ことば だけでは たりん ぞ。', bad: 'ぶれいもの! ゆるさん!',
+    low: 'ば ばかな...! この おれが...', win: 'みごと だ。 ここは ゆずろう。 うけとれ。', deaf: 'もう はなす ことは ない!' },
+  cold: { name: 'れいせい', d: [12, -6, 14, 4], like: 'tech',
+    hello: 'ギョウム ちゅう。 じゃま ヲ スルナ。|しんにゅうしゃ ヲ かくにん。', good: 'ていあん ヲ けんとう。 ゆうこう かもしれない。|ろんりてき ダ。', mid: 'データ ふそく。 けつろん ハ でない。', bad: 'むだな ていあん ダ。 はいじょ スル。',
+    low: 'そんしょう ふかく。 ていし... しそう。', win: 'ミッション ヲ ちゅうし。 ほうしゅう ヲ わたす。', deaf: 'こうしょう ふのう。 はいじょ。' },
+  boss: { name: 'ふめい', d: [0, 0, 0, 0], like: '',
+    hello: 'ワレ ハ ソブリン。 まちの ひかり ハ ワレ ガ にぎる。|おろかな ニンゲン ヨ。', good: '', mid: '', bad: 'ムダ ダ。 ワレに ことば ハ とどかぬ。|ニンゲンの ことば ナド ノイズ ダ。',
+    low: 'ナゼ ダ... ワレ ガ... ほころびる...', win: '', deaf: 'ノイズ ダ。' }
+};
+const PMAP = { 0: 'curious', 1: 'timid', 2: 'cold', 3: 'greedy', 4: 'proud', 5: 'greedy', 6: 'curious', 7: 'greedy', 8: 'cold', 9: 'proud', 10: 'cold', 11: 'proud', 12: 'curious', 13: 'timid', B: 'boss' };
+const say = (en, k) => { const L = PERS[en.e.pers][k].split('|'); return `${en.name}: "${L[rnd(0, L.length - 1)]}"`; };
+const NEG = ['せっとく', 'おどす', 'ワイロ', 'おくりもの', 'もどる'];
+const negCost = t => Math.max(5, t.e.gold * 2);
+
 /* ===== 戦闘 ===== */
 // 敵は16x16ドット。enemy_<id>.png（16x16推奨）を置くと画像で差し替わります。
 // スプライト文字: . =透明、他は col の色
@@ -565,6 +699,7 @@ vr(11, 1, 'ハンター', { p: '#4060ff' }, { hp: 55, atk: 17, exp: 52, gold: 32
 vr(12, 0, 'グリッチ', { g: '#c040ff' }, { hp: 80, atk: 19, exp: 70, gold: 40, ai: ['virus', 'drain', 'summon', 'attack'] });
 vr(13, 2, 'ボウヘキ', { w: '#40ffd0' }, { hp: 100, atk: 22, exp: 90, gold: 50, ai: ['guard', 'charge', 'repair', 'attack'] });
 vr('B', 2, 'ソブリン', { w: '#ff4040', r: '#ffff40' }, { hp: 320, atk: 24, exp: 400, gold: 500, talk: { rate: 0, kind: 'leave' }, ai: ['attack', 'double', 'charge', 'virus', 'drain', 'summon', 'guard'] });
+for (const id in ENEMIES) ENEMIES[id].pers = PMAP[id];
 const FLOOR_ENEMIES = [['0', '1', '3'], ['1', '4', '5'], ['6', '7', '5'], ['8', '9', '4'], ['10', '11', '9'], ['12', '13', '11']];
 
 // 内蔵ドットを16x16のcanvasにしておく（描画元 .img は画像ファイルで差し替え可）
@@ -608,10 +743,10 @@ function startBattle(boss) {
   list.forEach(en => { if (cnt[en.id] > 1) { seen[en.id] = (seen[en.id] || 0) + 1; en.name = `${en.e.name}${'ABC'[seen[en.id] - 1]}`; } });
   keys.clear();
   battle = { en: list, phase: 'msg', cursor: 0, act: 0, tIdx: 0, q: [], over: null, hurt: 0, guard: false, boss };
-  queue([{ t: `${list.map(x => x.name).join(' ')}が あらわれた!` }]);
+  queue([{ t: `${list.map(x => x.name).join(' ')}が あらわれた!` }, { t: say(list[0], 'hello') }]);
 }
 
-const CMDS = ['こうげき', 'はなす', 'かいせき', 'ぼうぎょ', 'にげる'];
+const CMDS = ['こうげき', 'こうしょう', 'かいせき', 'どうぐ', 'ぼうぎょ', 'にげる'];
 const aliveList = () => battle.en.filter(x => !x.dead);
 
 function queue(items) { battle.q = items; battle.phase = 'msg'; next(); }
@@ -633,6 +768,7 @@ function next() {
 
 const collapse = () => { battle.q = [{ t: 'あなたは たおれた...', f: () => { battle.over = 'lose'; } }]; };
 function hit(d) {
+  d = Math.max(1, d - defT());
   if (battle.guard) d = Math.ceil(d / 2);
   player.hp = Math.max(0, player.hp - d); battle.hurt = performance.now() + 300;
   if (player.hp <= 0) collapse();
@@ -678,13 +814,14 @@ function endItems(extra) {
   let lv = player.lv;
   while (player.exp + exp >= lv * lv * 10) {
     lv++;
-    it.push({ t: `レベルアップ! LV${lv}に なった。`, f: () => { player.lv++; player.maxHp += 9; player.atk += 3; player.hp = player.maxHp; } });
+    it.push({ t: `レベルアップ! LV${lv}に なった。`, f: () => { player.lv++; player.baseMax += 9; player.atk += 3; recalc(); player.hp = player.maxHp; } });
   }
+  ks.forEach(x => { if (Math.random() < .4) it.push(dropItem(x)); });
   return it;
 }
 
 function doFight(t) {
-  let dmg = player.atk + rnd(0, 3), crit = false;
+  let dmg = atkT() + rnd(0, 3), crit = false;
   if (t.weak) { dmg *= 2; crit = true; }
   if (t.guard) { dmg = Math.ceil(dmg / 2); t.guard = false; }
   const it = [{ t: `${crit ? 'じゃくてん! ' : ''}こうげき! ${t.name}に ${dmg}ダメージ。`, f: () => { t.hp = Math.max(0, t.hp - dmg); t.weak = false; t.blink = performance.now() + 450; } }];
@@ -692,23 +829,37 @@ function doFight(t) {
     it.push({ t: `${t.name}を たおした!`, f: () => { t.dead = true; t.killed = true; } });
     if (aliveList().length - 1 === 0) { it.push(...endItems(t)); battle.over = 'win'; }
     else it.push(...enemyTurn(t));
-  } else it.push(...enemyTurn(null));
+  } else { if (t.hp - dmg < t.max * .25 && Math.random() < .5) it.push({ t: say(t, 'low') }); it.push(...enemyTurn(null)); }
   queue(it);
 }
 
-// 話す: 成功すると敵が去る（種類によってはゴールドをくれる）。失敗すると無視されるか怒らせる
-function doTalk(t) {
-  const tk = t.e.talk, roll = Math.random();
-  const it = [{ t: `${t.name}に はなしかけた。` }];
-  if (roll < tk.rate) {
-    if (tk.kind === 'gift') it.push({ t: `${t.name}は ${tk.gold}クレジットを わたして さった。`, f: () => { player.gold += tk.gold; t.dead = true; } });
-    else it.push({ t: `${t.name}は きょうみを うしなって さった。`, f: () => { t.dead = true; } });
-    if (aliveList().length - 1 === 0) { it.push({ t: 'てきは いなくなった。' }, ...endItems(null)); battle.over = 'peace'; }
-    else it.push(...enemyTurn(t));
-  } else if (roll < tk.rate + 0.4) {
-    it.push({ t: `${t.name}は むしした。` }, ...enemyTurn(null));
+// 交渉: 敵ごとの性格(PERS)で効果が変わる。りかい度が100%になると敵は去り、アイテムとクレジットをくれる。
+// 怒らせると攻撃が強まり、りかい度が -40 以下になると もう話を聞いてくれない。解析すると性格とりかい度が分かる。
+function openNeg(t) { battle.nt = t; battle.nc = 0; battle.phase = 'neg'; message = say(t, t.deaf ? 'deaf' : 'hello'); }
+function doNeg(i, item) {
+  const t = battle.nt, P = PERS[t.e.pers], cost = negCost(t);
+  if (i === 4) { battle.phase = 'cmd'; message = 'どうする?'; return; }
+  if (t.deaf) return queue([{ t: say(t, 'deaf') }, ...enemyTurn(null)]);
+  if (i === 3 && !item) {
+    if (!Object.keys(player.inv).some(id => ITEMS[id].k === 'use' || ITEMS[id].k === 'junk')) { message = 'わたせる ものが ない。'; return; }
+    return openInv('gift');
+  }
+  if (i === 2 && player.gold < cost) { message = `クレジットが たりない。 ひつよう:${cost}`; return; }
+  let d = P.d[i] + rnd(-6, 6), intro = ['せっとくを こころみた。', 'きょうはくした!', `ワイロに ${cost}クレジットを わたした。`][i];
+  if (i === 2) player.gold -= cost;
+  if (i === 3) { const g = ITEMS[item]; d = P.d[3] + g.gv + (g.tag === P.like ? 15 : 0) + rnd(-4, 4); intro = `${g.n}を わたした。`; take(item); }
+  if (t.e.pers === 'boss') d = 0;
+  if (d > 0) d += talkT();
+  t.res = (t.res || 0) + d;
+  const it = [{ t: `${t.name}に ${intro}` }, { t: say(t, d >= 18 ? 'good' : d > 0 ? 'mid' : 'bad') }];
+  if (t.res >= 100) {
+    const id = pickLoot(t), gold = Math.ceil(t.e.gold / 2);
+    it.push({ t: say(t, 'win') }, { t: `${t.name}は ${ITEMS[id].n}と ${gold}クレジットを わたして さった。`, f: () => { give(id); player.gold += gold; t.dead = true; } });
+    if (aliveList().length > 1) it.push(...enemyTurn(t)); else it.push({ t: 'てきは いなくなった。' });
   } else {
-    it.push({ t: `${t.name}は いかりくるった!`, f: () => { t.angry = true; } }, ...enemyTurn(null));
+    if (d <= -20 && !t.angry) it.push({ t: `${t.name}は おこった!`, f: () => { t.angry = true; } });
+    if (t.res <= -40) it.push({ t: `${t.name}は もう はなしを きかない!`, f: () => { t.deaf = true; } });
+    it.push(...enemyTurn(null));
   }
   queue(it);
 }
@@ -719,6 +870,7 @@ function doSearch(t) {
     { t: `${t.name}を かいせきした。` },
     { t: () => `${t.name} HP${t.hp}/${t.max} ATK${t.e.atk}`, f: () => { t.known = true; } }
   ];
+  it.push({ t: `せいかく:${PERS[t.e.pers].name} りかいど:${Math.max(0, t.res || 0)}%` });
   if (t.weak) it.push({ t: 'じゃくてんは わかっている。' });
   else if (Math.random() < 0.5) it.push({ t: 'じゃくてんを みつけた! つぎの いちげきは 2ばい!', f: () => { t.weak = true; } });
   else it.push({ t: 'すきは みつからない。' });
@@ -732,11 +884,12 @@ function battleRun() {
   else queue([{ t: "にげられなかった!" }].concat(enemyTurn(null)));
 }
 
-function runAct(t) { [doFight, doTalk, doSearch][battle.act](t); }
+function runAct(t) { [doFight, openNeg, doSearch][battle.act](t); }
 
 function chooseCmd() {
-  if (battle.cursor === 4) return battleRun();
-  if (battle.cursor === 3) return doGuard();
+  if (battle.cursor === 5) return battleRun();
+  if (battle.cursor === 4) return doGuard();
+  if (battle.cursor === 3) return openInv('battle');
   battle.act = battle.cursor;
   const al = aliveList();
   if (al.length === 1) return runAct(al[0]);
@@ -752,6 +905,11 @@ function battleKey(k) {
     if (prev) battle.cursor = (battle.cursor + CMDS.length - 1) % CMDS.length;
     else if (nxt) battle.cursor = (battle.cursor + 1) % CMDS.length;
     else if (ok) chooseCmd();
+  } else if (battle.phase === 'neg') {
+    if (prev) battle.nc = (battle.nc + 4) % 5;
+    else if (nxt) battle.nc = (battle.nc + 1) % 5;
+    else if (ok) doNeg(battle.nc);
+    else if (back) { battle.phase = 'cmd'; message = 'どうする?'; }
   } else if (battle.phase === 'target') {
     const al = aliveList();
     if (prev) battle.tIdx = (battle.tIdx + al.length - 1) % al.length;
@@ -809,17 +967,28 @@ function drawBattleView() {
 }
 
 function drawBattleMenu() {
-  const x = MMAP.x, y = MMAP.y;
-  CMDS.forEach((c, i) => drawText(c, x + 12, y + 6 + i * 10));
-  if (battle.phase === 'cmd' || battle.phase === 'target') drawText('>', x + 4, y + 6 + battle.cursor * 10);
-  drawText(`${player.exp}/${player.lv * player.lv * 10}`, x + 4, y + 56);
-  drawText(`CR:${player.gold}`, x + 4, y + 66);
+  const x = MMAP.x, y = MMAP.y, ng = battle.phase === 'neg', L = ng ? NEG : CMDS, cur = ng ? battle.nc : battle.cursor, V = 4;
+  const top = Math.max(0, Math.min(cur - 1, L.length - V));   // カーソルが見える位置にスクロール
+  L.slice(top, top + V).forEach((c, i) => drawText(c, x + 12, y + 6 + i * 9));
+  if (['cmd', 'target', 'neg'].includes(battle.phase)) drawText('>', x + 4, y + 6 + (cur - top) * 9);
+  if (top > 0) drawText('^', x + MMAP.w - 12, y + 6);
+  if (top + V < L.length) drawText('v', x + MMAP.w - 12, y + 6 + (V - 1) * 9);
+  if (ng) {
+    const t = battle.nt;
+    drawText(t.known ? `りかい${Math.max(0, t.res || 0)}%` : 'りかい??', x + 7, y + 46);
+    drawText(`ワイロ${negCost(t)}`, x + 7, y + 55); drawText(`CR:${player.gold}`, x + 7, y + 64);
+    return;
+  }
+  drawText(`つぎ:${player.lv * player.lv * 10 - player.exp}`, x + 7, y + 55);   // 次のレベルまでの残りEXP
+  drawText(`CR:${player.gold}`, x + 7, y + 64);
 }
 
 /* ===== 入力 ===== */
 const keys = new Set();
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
+  if (inv) { if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' ', 'enter', 'z', 'x', 'escape', 'backspace', 'tab', 'i'].includes(k)) e.preventDefault(); if (!e.repeat) invKey(k); return; }
+  if (!battle && !anim.active && (k === 'i' || k === 'tab')) { e.preventDefault(); openInv('field'); return; }
   if (battle) {
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' ', 'enter', 'z', 'x', 'escape', 'backspace'].includes(k)) e.preventDefault();
     if (!e.repeat) battleKey(k);
