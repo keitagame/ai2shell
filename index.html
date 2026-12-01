@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<title>SFC風 疑似3Dダンジョン (テクスチャ・滑らか回転)</title>
+<title>SFC風 疑似3Dダンジョン</title>
 <style>
   body {
     background-color: #080808;
@@ -30,27 +30,47 @@
 <div class="stage">
   <canvas id="screen" width="256" height="224"></canvas>
 </div>
-<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転（押しっぱなしで連続）</div>
+<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定（ドアは正面で前進すると開く）</div>
 <div class="loaders">
   <label>壁画像<input type="file" accept="image/*" data-key="wall"></label>
   <label>床画像<input type="file" accept="image/*" data-key="floor"></label>
   <label>天井画像<input type="file" accept="image/*" data-key="ceiling"></label>
+  <label>ドア画像<input type="file" accept="image/*" data-key="door"></label>
+  <label>階段画像<input type="file" accept="image/*" data-key="stairs"></label>
+  <label>敵画像(複数可)<input type="file" accept="image/*" id="enemyfile" multiple></label>
 </div>
 
 <script>
 /* ===== マップ ===== */
-const MAP = [
-  [1,1,1,1,1,1,1,1,1,1],
-  [1,0,0,0,1,0,0,0,0,1],
-  [1,0,1,0,1,0,1,1,0,1],
-  [1,0,1,0,0,0,0,1,0,1],
-  [1,0,1,1,1,1,0,1,0,1],
-  [1,0,0,0,0,1,0,0,0,1],
-  [1,1,1,1,0,1,1,1,0,1],
-  [1,0,0,0,0,0,0,1,0,1],
-  [1,0,1,1,1,1,0,0,0,1],
-  [1,1,1,1,1,1,1,1,1,1]
+// 0=床 1=壁 2=ドア 3=下り階段 4=上り階段
+const FLOORS = [
+  [ // B1F
+    [1,1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,1,0,0,0,0,1],
+    [1,0,1,0,1,0,1,1,0,1],
+    [1,0,1,0,2,0,0,1,0,1],
+    [1,0,1,1,1,1,0,1,0,1],
+    [1,0,0,0,0,1,0,0,0,1],
+    [1,1,1,1,2,1,1,1,0,1],
+    [1,0,0,0,0,0,0,1,0,1],
+    [1,0,1,1,1,1,0,0,3,1],
+    [1,1,1,1,1,1,1,1,1,1]
+  ],
+  [ // B2F
+    [1,1,1,1,1,1,1,1,1,1],
+    [1,4,0,0,0,1,0,0,0,1],
+    [1,1,1,1,0,1,0,1,0,1],
+    [1,0,0,0,0,0,0,1,0,1],
+    [1,0,1,1,1,1,2,1,0,1],
+    [1,0,0,0,0,1,0,0,0,1],
+    [1,1,1,1,0,1,1,1,0,1],
+    [1,0,0,0,0,0,0,0,0,1],
+    [1,0,1,1,1,1,1,1,0,1],
+    [1,1,1,1,1,1,1,1,1,1]
+  ]
 ];
+let curFloor = 0;
+let MAP = FLOORS[0];
 
 /* ===== テクスチャ画像のパス（同じフォルダに置く） =====
    読み込めない場合は自動で内蔵の手続き生成テクスチャを使います。
@@ -59,11 +79,16 @@ const MAP = [
 const TEXTURE_FILES = {
   wall:    'wall.png',
   floor:   'floor.png',
-  ceiling: 'ceiling.png'
+  ceiling: 'ceiling.png',
+  door:    'door.png',
+  stairs:  'stairs.png'
 };
 
-let explored = Array.from({ length: MAP.length }, () => Array(MAP[0].length).fill(false));
-let player = { x: 1, y: 1, dir: 2, steps: 0 };
+const exploredAll = FLOORS.map(m => m.map(r => r.map(() => false)));
+let explored = exploredAll[0];
+let player = { x: 1, y: 1, dir: 2, steps: 0, hp: 30, maxHp: 30, atk: 6, lv: 1, exp: 0, gold: 0 };
+let battle = null, stepsSince = 0;
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 let message = "Exploring the dungeon...";
 
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
@@ -148,6 +173,17 @@ const textures = {
     if (x % 32 < 2 || y % 32 < 2) return pack(10, 12, 40);
     const g = (hash(x, y) - 0.5) * 14;
     return pack(24 + g, 28 + g, 64 + g);
+  }),
+  door: makeTex(64, 64, (x, y) => {           // 板扉＋鉄帯
+    if ((y >= 10 && y < 14) || (y >= 50 && y < 54)) return pack(40, 40, 52);
+    if (x % 16 === 0) return pack(30, 18, 8);
+    if (x >= 44 && x < 48 && y >= 30 && y < 36) return pack(230, 190, 60);
+    const g = (hash(x >> 2, y) - 0.5) * 20;
+    return pack(110 + g, 70 + g, 35 + g);
+  }),
+  stairs: makeTex(64, 64, (x, y) => {         // 段差の縞
+    const g = (hash(x, y) - 0.5) * 12;
+    return (y % 16) < 4 ? pack(200 + g, 180 + g, 120 + g) : pack(80 + g, 70 + g, 48 + g);
   })
 };
 
@@ -208,7 +244,7 @@ const FOV = 0.66;
 
 function isWall(x, y) {
   if (y < 0 || y >= MAP.length || x < 0 || x >= MAP[0].length) return true;
-  return MAP[y][x] === 1;
+  return MAP[y][x] === 1 || MAP[y][x] === 2;
 }
 
 function shadeColor(c, s) {
@@ -241,13 +277,14 @@ function renderScene(fx, fy, angDeg) {
     for (let x = 0; x < RW; x++) {
       const u = wx - Math.floor(wx), v = wy - Math.floor(wy);
       buf[cRow + x] = shadeColor(cT.data[((v * cT.h) | 0) * cT.w + ((u * cT.w) | 0)], s);
-      buf[fRow + x] = shadeColor(fT.data[((v * fT.h) | 0) * fT.w + ((u * fT.w) | 0)], s);
+      const row = MAP[Math.floor(wy)], cv = row ? row[Math.floor(wx)] : 0;
+      const ft = (cv === 3 || cv === 4) ? textures.stairs : fT;
+      buf[fRow + x] = shadeColor(ft.data[((v * ft.h) | 0) * ft.w + ((u * ft.w) | 0)], s);
       wx += stepX; wy += stepY;
     }
   }
 
   // 壁
-  const wT = textures.wall;
   for (let x = 0; x < RW; x++) {
     const camX = 2 * x / RW - 1;
     const rx = dirX + plX * camX, ry = dirY + plY * camX;
@@ -265,6 +302,7 @@ function renderScene(fx, fy, angDeg) {
     const top = half - lineH / 2;
     let wallX = side === 0 ? posY + perp * ry : posX + perp * rx;
     wallX -= Math.floor(wallX);
+    const wT = (MAP[my] && MAP[my][mx]) === 2 ? textures.door : textures.wall;
     const tx = Math.min(wT.w - 1, (wallX * wT.w) | 0);
     const s = fog(perp) * (side === 1 ? 0.72 : 1);
     const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(RH - 1, Math.ceil(top + lineH));
@@ -278,20 +316,13 @@ function renderScene(fx, fy, angDeg) {
 }
 
 /* ===== UI ===== */
-function drawUI() {
-  drawWindow(STAT.x, STAT.y, STAT.w, STAT.h);
-  const moonIdx = Math.floor((player.steps / 4) % MOON_PHASES.length);
-  drawText('MOON', STAT.x + 6, STAT.y + 6);
-  drawText(MOON_PHASES[moonIdx], STAT.x + 6, STAT.y + 17);
-  drawText(`X:${player.x} Y:${player.y}`, STAT.x + 6, STAT.y + 28);
-  drawText(`DIR:${DIR_NAMES[player.dir]}`, STAT.x + 6, STAT.y + 39);
-
-  drawWindow(MMAP.x, MMAP.y, MMAP.w, MMAP.h);
+const MINI_COL = { 1: '#40a0c0', 2: '#c08040', 3: '#ffff80', 4: '#80ff80' };
+function drawMinimap() {
   const cell = 5, offsetX = MMAP.x + 8, offsetY = MMAP.y + 14;
   for (let y = 0; y < MAP.length; y++) {
     for (let x = 0; x < MAP[0].length; x++) {
       if (!explored[y][x]) continue;
-      ctx.fillStyle = MAP[y][x] === 1 ? '#40a0c0' : '#102030';
+      ctx.fillStyle = MINI_COL[MAP[y][x]] || '#102030';
       ctx.fillRect(offsetX + x * cell, offsetY + y * cell, cell - 1, cell - 1);
     }
   }
@@ -302,6 +333,19 @@ function drawUI() {
   ctx.fillStyle = '#ffff00';
   ctx.fillRect(px + DIRS[player.dir][0] * 2, py + DIRS[player.dir][1] * 2, 1, 1);
 
+}
+
+function drawUI() {
+  drawWindow(STAT.x, STAT.y, STAT.w, STAT.h);
+  const moonIdx = Math.floor((player.steps / 4) % MOON_PHASES.length);
+  drawText(`LV${player.lv} B${curFloor + 1}F`, STAT.x + 6, STAT.y + 6);
+  drawText(`HP${player.hp}/${player.maxHp}`, STAT.x + 6, STAT.y + 17);
+  drawText(`X:${player.x} Y:${player.y}`, STAT.x + 6, STAT.y + 28);
+  drawText(`${DIR_NAMES[player.dir]} ${MOON_PHASES[moonIdx]}`, STAT.x + 6, STAT.y + 39);
+
+  drawWindow(MMAP.x, MMAP.y, MMAP.w, MMAP.h);
+  if (battle) drawBattleMenu(); else drawMinimap();
+
   drawWindow(MSG.x, MSG.y, MSG.w, MSG.h);
   wrapText(message, 28).slice(0, 5).forEach((ln, i) => drawText(ln, MSG.x + 8, MSG.y + 8 + i * 11));
 }
@@ -310,7 +354,7 @@ function drawAll(fx, fy, ang) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawWindow(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
-  renderScene(fx, fy, ang);
+  if (battle) drawBattleView(); else renderScene(fx, fy, ang);
   drawUI();
 }
 
@@ -338,6 +382,10 @@ function doMove(sign) {
   if (!isWall(nx, ny)) {
     message = sign > 0 ? "You moved forward." : "You stepped back.";
     start({ type: 'move', dur: 380, ease: easeInOutSine, nx, ny });
+  } else if ((MAP[ny] || [])[nx] === 2) {
+    MAP[ny][nx] = 0;
+    message = "You opened the door.";
+    start({ type: 'bump', dur: 240, sign });
   } else {
     message = sign > 0 ? "Ouch! You hit the wall." : "There is a wall behind you.";
     start({ type: 'bump', dur: 240, sign });
@@ -357,7 +405,7 @@ function actFromKeys() {
 }
 
 function loop(ts) {
-  if (!anim.active) actFromKeys();
+  if (!anim.active && !battle) actFromKeys();
 
   if (anim.active) {
     const t = Math.min(1, (ts - anim.start) / anim.dur);
@@ -375,29 +423,204 @@ function loop(ts) {
       fy = player.y + DIRS[player.dir][1] * off;
     }
     drawAll(fx, fy, ang);
+    if (anim.type === 'encounter') {
+      ctx.fillStyle = `rgba(255,255,255,${Math.abs(Math.sin(t * Math.PI * 3)) * 0.85})`;
+      ctx.fillRect(VIEW.x + 3, VIEW.y + 3, VIEW.w - 6, VIEW.h - 6);
+    }
 
     if (t >= 1) {
-      if (anim.type === 'move') {
-        player.x = anim.nx; player.y = anim.ny; player.steps++;
-        updateExplored();
-      } else if (anim.type === 'turn') {
-        player.dir = (player.dir + anim.sign + 4) % 4;
-        curAng = player.dir * 90;
-      }
+      const type = anim.type;
       anim.active = false;
       dirty = true;
+      if (type === 'move') {
+        player.x = anim.nx; player.y = anim.ny; player.steps++;
+        updateExplored();
+        afterStep();
+      } else if (type === 'turn') {
+        player.dir = (player.dir + anim.sign + 4) % 4;
+        curAng = player.dir * 90;
+      } else if (type === 'encounter') {
+        startBattle();
+      }
     }
-  } else if (dirty) {
+  } else if (dirty || battle) {
     drawAll(player.x, player.y, curAng);
     dirty = false;
   }
   requestAnimationFrame(loop);
 }
 
+/* ===== 階段・エンカウント ===== */
+function changeFloor(delta) {
+  const nf = curFloor + delta;
+  if (!FLOORS[nf]) return;
+  curFloor = nf; MAP = FLOORS[nf]; explored = exploredAll[nf];
+  const want = delta > 0 ? 4 : 3;
+  MAP.forEach((row, y) => row.forEach((v, x) => { if (v === want) { player.x = x; player.y = y; } }));
+  updateExplored();
+  message = `You went ${delta > 0 ? 'down' : 'up'} the stairs to B${nf + 1}F.`;
+  stepsSince = 0;
+}
+
+function afterStep() {
+  const cv = MAP[player.y][player.x];
+  if (cv === 3) return changeFloor(1);
+  if (cv === 4) return changeFloor(-1);
+  stepsSince++;
+  if (stepsSince >= 4 && Math.random() < 0.12 + (stepsSince - 4) * 0.03) {
+    stepsSince = 0;
+    message = "Something appears!";
+    start({ type: 'encounter', dur: 700 });
+  }
+}
+
+/* ===== 戦闘 ===== */
+// 敵は16x16ドット。enemy_<id>.png（16x16推奨）を置くと画像で差し替わります。
+// スプライト文字: . =透明、他は col の色
+const ENEMIES = {
+  0: { name: '0', hp: 10, atk: 3, exp: 4, gold: 3,
+    col: { k: '#101810', g: '#40c060', l: '#a0f0b0', d: '#208040', w: '#ffffff' },
+    spr: ["................", "................", ".....kkkkkk.....", "...kkggggggkk...", "..kgglllgggggk..", ".kgglllggggggggk", ".kggllgggggggggk", "kggggggggggggggk", "kgggwwgggggwwggk", "kgggwkgggggwkggk", "kggggggkkkgggggk", "kgggggggggggggdk", "kdgggggggggggddk", ".kddddddddddddk.", "..kkkkkkkkkkkk..", "................"] },
+  1: { name: '1', hp: 9, atk: 4, exp: 5, gold: 4,
+    col: { k: '#181018', p: '#8060a0', r: '#ff4040', w: '#ffffff' },
+    spr: ["................", "................", ".....k....k.....", ".....kk..kk.....", "....kppkkppk....", "....kppppppk....", "kk..kprpprpk..kk", "kpk.kppppppk.kpk", "kppkkpwppwpkkppk", "kpppkkkppkkkpppk", "kpppk..kk..kpppk", "kpk..........kpk", "k..............k", "................", "................", "................"] },
+  2: { name: '2', hp: 22, atk: 7, exp: 12, gold: 9,
+    col: { k: '#101010', w: '#e8e8e0', r: '#ff3030' },
+    spr: ["................", ".....kkkkkk.....", "...kkwwwwwwkk...", "..kwwwwwwwwwwk..", "..kwwwwwwwwwwk..", ".kwwwwwwwwwwwwk.", ".kwwkkkwwkkkwwk.", ".kwkkkkwwkkkkwk.", ".kwkkrkwwkrkkwk.", ".kwwwkkwwkkwwwk.", "..kwwwwkkwwwwk..", "...kwwwwwwwwk...", "...kwkwkwkwkwk..", "....kkkkkkkkk...", "................", "................"] }
+};
+const FLOOR_ENEMIES = [['0', '1', '2'], ['0', '1', '2']];
+
+// 内蔵ドットを16x16のcanvasにしておく（描画元 .img は画像ファイルで差し替え可）
+for (const id in ENEMIES) {
+  const e = ENEMIES[id];
+  const c = document.createElement('canvas');
+  c.width = 16; c.height = 16;
+  const g = c.getContext('2d');
+  e.spr.forEach((row, y) => { for (let x = 0; x < 16; x++) {
+    if (e.col[row[x]]) { g.fillStyle = e.col[row[x]]; g.fillRect(x, y, 1, 1); }
+  } });
+  e.img = c;
+  const im = new Image();
+  im.onload = () => { e.img = im; };
+  im.src = `enemy_${id}.png`;
+}
+const enemyInput = document.getElementById('enemyfile');
+enemyInput.addEventListener('change', () => {
+  for (const f of enemyInput.files) {
+    const id = Object.keys(ENEMIES).find(k => f.name.toLowerCase().includes(k));
+    if (!id) continue;
+    const im = new Image();
+    im.onload = () => { ENEMIES[id].img = im; message = `The ${id} image was loaded.`; };
+    im.src = URL.createObjectURL(f);
+  }
+  enemyInput.value = '';
+});
+
+function startBattle() {
+  const ids = FLOOR_ENEMIES[Math.min(curFloor, FLOOR_ENEMIES.length - 1)];
+  const e = ENEMIES[ids[rnd(0, ids.length - 1)]];
+  keys.clear();
+  battle = { e, hp: e.hp, phase: 'msg', cursor: 0, q: [], over: null, hide: false, blink: 0, hurt: 0 };
+  queue([{ t: `${e.name} appears!` }]);
+}
+
+function queue(items) { battle.q = items; battle.phase = 'msg'; next(); }
+
+function next() {
+  if (battle.q.length) { const it = battle.q.shift(); message = it.t; if (it.f) it.f(); return; }
+  if (battle.over === 'lose') return gameOver();
+  if (battle.over) return endBattle();
+  battle.phase = 'cmd'; message = 'What will you do?';
+}
+
+function enemyTurn() {
+  const e = battle.e, d = Math.max(1, e.atk + rnd(-1, 2));
+  const it = [{ t: `${e.name} attacks! You take ${d} damage.`, f: () => { player.hp = Math.max(0, player.hp - d); battle.hurt = performance.now() + 300; } }];
+  if (player.hp - d <= 0) it.push({ t: 'You collapse...', f: () => { battle.over = 'lose'; } });
+  return it;
+}
+
+function winItems() {
+  const e = battle.e;
+  const it = [
+    { t: `${e.name} was defeated!`, f: () => { battle.hide = true; } },
+    { t: `Gained ${e.exp} EXP and ${e.gold} gold.`, f: () => { player.exp += e.exp; player.gold += e.gold; } }
+  ];
+  let exp = player.exp + e.exp, lv = player.lv;
+  while (exp >= lv * 10) {
+    lv++;
+    it.push({ t: `Level up! You are now LV${lv}.`, f: () => { player.lv++; player.maxHp += 6; player.atk += 2; player.hp = player.maxHp; } });
+  }
+  battle.over = 'win';
+  return it;
+}
+
+function battleFight() {
+  const e = battle.e, dmg = player.atk + rnd(0, 3);
+  const it = [{ t: `You attack! ${dmg} damage to ${e.name}.`, f: () => { battle.hp = Math.max(0, battle.hp - dmg); battle.blink = performance.now() + 450; } }];
+  queue(it.concat(battle.hp - dmg <= 0 ? winItems() : enemyTurn()));
+}
+
+function battleRun() {
+  if (Math.random() < 0.6) { battle.over = 'run'; queue([{ t: 'You got away safely!' }]); }
+  else queue([{ t: "You couldn't escape!" }].concat(enemyTurn()));
+}
+
+function battleKey(k) {
+  const ok = k === ' ' || k === 'enter' || k === 'z';
+  if (battle.phase === 'msg') { if (ok) next(); }
+  else if (battle.phase === 'cmd') {
+    if (['arrowup', 'arrowdown', 'w', 's'].includes(k)) battle.cursor ^= 1;
+    else if (ok) battle.cursor === 0 ? battleFight() : battleRun();
+  }
+}
+
+function endBattle() { battle = null; stepsSince = 0; message = 'You continue exploring.'; dirty = true; }
+
+function gameOver() {
+  battle = null;
+  player.gold = Math.floor(player.gold / 2); player.hp = player.maxHp;
+  curFloor = 0; MAP = FLOORS[0]; explored = exploredAll[0];
+  player.x = 1; player.y = 1; player.dir = 2; curAng = 180; stepsSince = 0;
+  updateExplored();
+  message = 'You wake up at the entrance. Half your gold is gone.';
+  dirty = true;
+}
+
+function drawBattleView() {
+  const x = VIEW.x + 3, y = VIEW.y + 3, w = VIEW.w - 6, h = VIEW.h - 6, S = 5, now = performance.now();
+  ctx.fillStyle = '#0a0a28'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#1c2030'; ctx.fillRect(x, y + 100, w, h - 100);
+  ctx.fillStyle = '#3a4058'; ctx.fillRect(x, y + 100, w, 1);
+  const e = battle.e;
+  drawText(e.name, x + Math.floor((w - e.name.length * 8) / 2), y + 6);
+  const blinkOff = battle.blink > now && Math.floor(now / 70) % 2 === 0;
+  if (!battle.hide && !blinkOff) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(e.img, x + Math.floor((w - 16 * S) / 2), y + 22, 16 * S, 16 * S);
+  }
+  if (battle.hurt > now) { ctx.fillStyle = 'rgba(255,0,0,0.35)'; ctx.fillRect(x, y, w, h); }
+}
+
+function drawBattleMenu() {
+  const x = MMAP.x, y = MMAP.y;
+  drawText('FIGHT', x + 18, y + 8);
+  drawText('RUN', x + 18, y + 20);
+  if (battle.phase === 'cmd') drawText('>', x + 8, y + 8 + battle.cursor * 12);
+  drawText('EXP', x + 8, y + 38);
+  drawText(`${player.exp}/${player.lv * 10}`, x + 8, y + 48);
+  drawText(`G:${player.gold}`, x + 8, y + 62);
+}
+
 /* ===== 入力 ===== */
 const keys = new Set();
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
+  if (battle) {
+    if (['arrowup', 'arrowdown', 'w', 's', ' ', 'enter', 'z'].includes(k)) e.preventDefault();
+    if (!e.repeat) battleKey(k);
+    return;
+  }
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) {
     e.preventDefault();
     keys.add(k);
