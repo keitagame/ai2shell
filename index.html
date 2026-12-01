@@ -589,14 +589,18 @@ function gameOver() {
 
 function drawBattleView() {
   const x = VIEW.x + 3, y = VIEW.y + 3, w = VIEW.w - 6, h = VIEW.h - 6, S = 5, now = performance.now();
-  ctx.fillStyle = '#0a0a28'; ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = '#1c2030'; ctx.fillRect(x, y + 100, w, h - 100);
-  ctx.fillStyle = '#3a4058'; ctx.fillRect(x, y + 100, w, 1);
+  renderScene(player.x, player.y, curAng);              // 現在地・向きの視界をそのまま背景に
+  ctx.fillStyle = 'rgba(0,0,8,0.28)'; ctx.fillRect(x, y, w, h);   // 敵が見やすいよう少し暗く
   const e = battle.e;
+  const nw = e.name.length * 8 + 8;
+  ctx.fillStyle = 'rgba(0,0,24,0.7)'; ctx.fillRect(x + Math.floor((w - nw) / 2), y + 4, nw, 12);
   drawText(e.name, x + Math.floor((w - e.name.length * 8) / 2), y + 6);
   const blinkOff = battle.blink > now && Math.floor(now / 70) % 2 === 0;
   if (!battle.hide && !blinkOff) {
     ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x + Math.floor(w / 2) - 30, y + 100, 60, 3);
+    ctx.fillRect(x + Math.floor(w / 2) - 22, y + 103, 44, 2);
     ctx.drawImage(e.img, x + Math.floor((w - 16 * S) / 2), y + 22, 16 * S, 16 * S);
   }
   if (battle.hurt > now) { ctx.fillStyle = 'rgba(255,0,0,0.35)'; ctx.fillRect(x, y, w, h); }
