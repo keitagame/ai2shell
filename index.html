@@ -12,7 +12,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    height: 100vh;
+    min-height: 100vh;
     margin: 0;
   }
   .stage { position: relative; width: 768px; height: 672px; border: 4px solid #333; background: #000; }
@@ -23,6 +23,16 @@
   .loaders label { cursor: pointer; border: 1px solid #444; padding: 2px 8px; }
   .loaders label:hover { background: #222; color: #fff; }
   .loaders input { display: none; }
+  .midi { margin-top: 6px; font-size: 12px; color: #888; max-width: 780px; }
+  .midi summary { cursor: pointer; }
+  .midi .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+  .midi select, .midi input[type=number], .midi button { background: #111; color: #ccc; border: 1px solid #444; font: inherit; padding: 1px 6px; }
+  .midi button { cursor: pointer; } .midi button:hover { background: #222; color: #fff; }
+  .slots { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .slots label, .midi .multi { cursor: pointer; border: 1px solid #444; padding: 2px 6px; display: flex; justify-content: space-between; gap: 6px; }
+  .slots label:hover, .midi .multi:hover { background: #222; color: #fff; }
+  .slots label.on { border-color: #4a8; color: #8fc; }
+  .slots input, .midi .multi input { display: none; }
 </style>
 </head>
 <body>
@@ -39,6 +49,29 @@
   <label>階段画像<input type="file" accept="image/*" data-key="stairs"></label>
   <label>敵画像(複数可)<input type="file" accept="image/*" id="enemyfile" multiple></label>
 </div>
+
+<details class="midi" id="midipanel">
+  <summary>MIDI出力 / BGM・効果音設定 (外部機器へ出力)</summary>
+  <div class="row">
+    <button id="midibtn">MIDI接続</button>
+    <select id="midiout"><option value="">(出力なし)</option></select>
+    <span id="midist"></span>
+  </div>
+  <div class="row">
+    効果音ch <select id="sfxch"></select>
+    音色(GM番号) <input type="number" id="sfxprog" min="1" max="128" value="81" style="width:52px">
+    音量 <input type="range" id="sfxvol" min="0" max="127" value="100">
+    <button id="sfxtest">テスト音</button>
+    <span>※効果音chはGM 81=Lead 1(矩形波)。BGM側で同じchを使うパートは再生しません</span>
+  </div>
+  <div class="row">F=フィールド B=戦闘(階層別) 枠をクリックしてMIDIを選択:</div>
+  <div class="slots" id="slots"></div>
+  <div class="row">
+    <label class="multi">まとめて読込<input type="file" id="midimulti" accept=".mid,.midi,audio/midi,audio/x-midi" multiple></label>
+    <span>ファイル名に field1〜6 / battle1〜6 / boss を含めると自動で割り当て</span>
+    <button id="midiclear">全て消去</button>
+  </div>
+</details>
 
 <script>
 /* ===== マップ ===== */
@@ -434,14 +467,14 @@ function doMove(sign) {
   const nx = player.x + DIRS[player.dir][0] * sign;
   const ny = player.y + DIRS[player.dir][1] * sign;
   if (!isWall(nx, ny)) {
-    message = sign > 0 ? "ぜんしん した。" : "こうたい した。";
+    message = sign > 0 ? "ぜんしん した。" : "こうたい した。"; sfx('step');
     start({ type: 'move', dur: 380, ease: easeInOutSine, nx, ny });
   } else if ((MAP[ny] || [])[nx] === 2) {
     MAP[ny][nx] = 0;
-    message = "ドアが ひらいた。";
+    message = "ドアが ひらいた。"; sfx('door');
     start({ type: 'bump', dur: 240, sign });
   } else {
-    message = sign > 0 ? "いたい! かべに ぶつかった。" : "うしろは かべだ。";
+    message = sign > 0 ? "いたい! かべに ぶつかった。" : "うしろは かべだ。"; sfx('bump');
     start({ type: 'bump', dur: 240, sign });
   }
 }
@@ -459,6 +492,7 @@ function actFromKeys() {
 }
 
 function loop(ts) {
+  bgmSync();
   if (!anim.active && !battle && !inv) actFromKeys();
 
   if (anim.active) {
@@ -513,7 +547,7 @@ function changeFloor(delta) {
   const want = delta > 0 ? 4 : 3;
   MAP.forEach((row, y) => row.forEach((v, x) => { if (v === want) { player.x = x; player.y = y; } }));
   updateExplored();
-  faceOpen(); applyZone();
+  faceOpen(); applyZone(); sfx(delta > 0 ? 'down' : 'up');
   message = `ゾーン${nf + 1} ${ZONES[nf].name}へ ${delta > 0 ? 'おりた' : 'のぼった'}。`;
   stepsSince = 0;
 }
@@ -522,12 +556,12 @@ function afterStep() {
   const cv = MAP[player.y][player.x];
   if (cv === 3) return changeFloor(1);
   if (cv === 4) return changeFloor(-1);
-  if (cv === 5) { player.hp = player.maxHp; player.poison = 0; message = 'ほしゅうパッドで HPが ぜんかいふく した。'; return; }
-  if (cv === 7) { stepsSince = 0; message = 'ケイホウ! ソブリンが めざめた!'; start({ type: 'encounter', dur: 700, boss: 'B' }); return; }
+  if (cv === 5) { player.hp = player.maxHp; player.poison = 0; sfx('heal'); message = 'ほしゅうパッドで HPが ぜんかいふく した。'; return; }
+  if (cv === 7) { stepsSince = 0; sfx('bossalarm'); message = 'ケイホウ! ソブリンが めざめた!'; start({ type: 'encounter', dur: 700, boss: 'B' }); return; }
   stepsSince++;
   if (stepsSince >= 4 && Math.random() < 0.12 + (stepsSince - 4) * 0.03) {
     stepsSince = 0;
-    message = "てきの はんのうを かんち!";
+    message = "てきの はんのうを かんち!"; sfx('alarm');
     start({ type: 'encounter', dur: 700, boss: null });
   }
 }
@@ -561,7 +595,7 @@ function equip(id) { const s = ITEMS[id].k, o = player.equip[s]; take(id); if (o
 function unequip(s) { const o = player.equip[s]; if (!o) return; give(o); player.equip[s] = null; recalc(); }
 const tierOf = e => e.hp < 20 ? 0 : e.hp < 45 ? 1 : e.hp < 80 ? 2 : 3;
 const pickLoot = en => { const L = LOOT[tierOf(en.e)]; return L[rnd(0, L.length - 1)]; };
-function dropItem(en) { const id = pickLoot(en); return { t: `${en.name}は ${ITEMS[id].n}を おとした!`, f: () => give(id) }; }
+function dropItem(en) { const id = pickLoot(en); return { s: 'item', t: `${en.name}は ${ITEMS[id].n}を おとした!`, f: () => give(id) }; }
 
 /* ===== インベントリ画面 ===== */
 let inv = null;
@@ -591,16 +625,17 @@ function useItem(id) {
     txt = `${it.n}が ばくはつ! てきぜんたいに ${it.emp}ダメージ。`;
     f = () => battle.en.forEach(en => { if (en.dead) return; en.hp = Math.max(0, en.hp - it.emp); en.blink = performance.now() + 450; if (!en.hp) { en.dead = true; en.killed = true; } });
   }
-  take(id);
-  if (!bt) { f(); return m(txt); }
-  closeInv(); queue([{ t: txt, f }, { gen: () => aliveList().length ? enemyTurn(null) : [] }]);
+  take(id); const sn = it.emp ? 'emp' : 'heal';
+  if (!bt) { f(); sfx(sn); return m(txt); }
+  closeInv(); queue([{ t: txt, f, s: sn }, { gen: () => aliveList().length ? enemyTurn(null) : [] }]);
 }
 function invKey(k) {
   const l = invList(), n = l.length, ok = k === ' ' || k === 'enter' || k === 'z', back = ['x', 'escape', 'backspace', 'i', 'tab'].includes(k);
-  if (n && (k === 'arrowup' || k === 'w')) inv.cur = (inv.cur + n - 1) % n;
-  else if (n && (k === 'arrowdown' || k === 's')) inv.cur = (inv.cur + 1) % n;
-  else if (back) return closeInv();
+  if (n && (k === 'arrowup' || k === 'w')) { inv.cur = (inv.cur + n - 1) % n; sfx('cursor'); }
+  else if (n && (k === 'arrowdown' || k === 's')) { inv.cur = (inv.cur + 1) % n; sfx('cursor'); }
+  else if (back) { sfx('cancel'); return closeInv(); }
   else if (ok && n) {
+    sfx('select');
     const e = l[inv.cur];
     if (e.slot) { const o = player.equip[e.slot]; if (o) { inv.msg = `${ITEMS[o].n}を はずした。`; unequip(e.slot); } }
     else if (inv.mode === 'gift') { closeInv(); return doNeg(3, e.id); }
@@ -757,6 +792,7 @@ function next() {
     const it = battle.q.shift();
     if (it.gen) { battle.q.unshift(...it.gen()); return next(); }
     if (it.f) it.f();
+    if (it.s) sfx(it.s);
     message = typeof it.t === 'function' ? it.t() : it.t;
     return;
   }
@@ -766,11 +802,11 @@ function next() {
   battle.phase = 'cmd'; message = 'どうする?';
 }
 
-const collapse = () => { battle.q = [{ t: 'あなたは たおれた...', f: () => { battle.over = 'lose'; } }]; };
+const collapse = () => { battle.q = [{ s: 'lose', t: 'あなたは たおれた...', f: () => { battle.over = 'lose'; } }]; };
 function hit(d) {
   d = Math.max(1, d - defT());
   if (battle.guard) d = Math.ceil(d / 2);
-  player.hp = Math.max(0, player.hp - d); battle.hurt = performance.now() + 300;
+  player.hp = Math.max(0, player.hp - d); battle.hurt = performance.now() + 300; sfx('hurt');
   if (player.hp <= 0) collapse();
   return d;
 }
@@ -783,26 +819,26 @@ function actItems(en) {
   const strike = (txt, mul, after) => ({ t: () => `${en.name}の ${txt} ${d}ダメージ。`, f: () => { d = hit(Math.max(1, Math.round((e.atk + rnd(-1, 2) + (en.angry ? 2 : 0)) * mul))); en.angry = false; if (after) after(); } });
   switch (a) {
     case 'double': return [strike('れんしゃ!', .7), strike('さらに うった!', .7)];
-    case 'charge': return [{ t: `${en.name}は ちからを ためている! みがまえろ!`, f: () => { en.charging = true; } }];
+    case 'charge': return [{ s: 'charge', t: `${en.name}は ちからを ためている! みがまえろ!`, f: () => { en.charging = true; } }];
     case 'slam': return [strike('つよい いちげき!', 2.2, () => { en.charging = false; })];
-    case 'guard': return [{ t: `${en.name}は ぼうぎょした。 つぎの こうげきは はんげん!`, f: () => { en.guard = true; } }];
-    case 'repair': return [{ t: () => `${en.name}は じこしゅうふく。 HP+${d}。`, f: () => { d = Math.min(en.max - en.hp, Math.ceil(en.max * .25)); en.hp += d; } }];
+    case 'guard': return [{ s: 'guard', t: `${en.name}は ぼうぎょした。 つぎの こうげきは はんげん!`, f: () => { en.guard = true; } }];
+    case 'repair': return [{ s: 'heal', t: () => `${en.name}は じこしゅうふく。 HP+${d}。`, f: () => { d = Math.min(en.max - en.hp, Math.ceil(en.max * .25)); en.hp += d; } }];
     case 'drain': return [strike('ちからを すいとる!', .8, () => { en.hp = Math.min(en.max, en.hp + Math.ceil(d / 2)); })];
-    case 'virus': return [{ t: `${en.name}の ウイルス! どくに おかされた。`, f: () => { player.poison = 3; } }];
-    case 'summon': return [{ t: `${en.name}が なかまを よんだ!`, f: () => { const id = FLOOR_ENEMIES[curFloor][0], x = ENEMIES[id];
+    case 'virus': return [{ s: 'poison', t: `${en.name}の ウイルス! どくに おかされた。`, f: () => { player.poison = 3; } }];
+    case 'summon': return [{ s: 'summon', t: `${en.name}が なかまを よんだ!`, f: () => { const id = FLOOR_ENEMIES[curFloor][0], x = ENEMIES[id];
       battle.en.push({ id, e: x, name: x.name + ' +', hp: x.hp, max: x.hp, dead: false, killed: false, blink: 0, known: false, weak: false, angry: false }); } }];
-    case 'flee': return [{ t: `${en.name}は ショートして にげだした!`, f: () => { en.dead = true; } }];
+    case 'flee': return [{ s: 'flee', t: `${en.name}は ショートして にげだした!`, f: () => { en.dead = true; } }];
     default: return [strike('こうげき!', 1)];
   }
 }
 function enemyTurn(skip) {
   const it = battle.en.filter(x => !x.dead && x !== skip).map(en => ({ gen: () => en.dead ? [] : actItems(en) }));
   it.push({ gen: () => { battle.guard = false;
-    if (player.poison > 0) { player.poison--; return [{ t: 'ウイルスで 2ダメージ。', f: () => { player.hp = Math.max(0, player.hp - 2); battle.hurt = performance.now() + 300; if (player.hp <= 0) collapse(); } }]; }
+    if (player.poison > 0) { player.poison--; return [{ s: 'poison', t: 'ウイルスで 2ダメージ。', f: () => { player.hp = Math.max(0, player.hp - 2); battle.hurt = performance.now() + 300; if (player.hp <= 0) collapse(); } }]; }
     return []; } });
   return it;
 }
-function doGuard() { battle.guard = true; queue([{ t: 'みを まもった。 ダメージが はんげん!' }].concat(enemyTurn(null))); }
+function doGuard() { battle.guard = true; queue([{ s: 'guard', t: 'みを まもった。 ダメージが はんげん!' }].concat(enemyTurn(null))); }
 
 // 戦闘終了時の経験値・ゴールド（倒した敵の合計）とレベルアップ
 function endItems(extra) {
@@ -810,11 +846,11 @@ function endItems(extra) {
   const it = [];
   if (!ks.length) return it;
   const exp = ks.reduce((a, x) => a + x.e.exp, 0), gold = ks.reduce((a, x) => a + x.e.gold, 0);
-  it.push({ t: `${exp}EXPと ${gold}クレジットを えた。`, f: () => { player.exp += exp; player.gold += gold; } });
+  it.push({ s: 'victory', t: `${exp}EXPと ${gold}クレジットを えた。`, f: () => { battle.quiet = true; player.exp += exp; player.gold += gold; } });
   let lv = player.lv;
   while (player.exp + exp >= lv * lv * 10) {
     lv++;
-    it.push({ t: `レベルアップ! LV${lv}に なった。`, f: () => { player.lv++; player.baseMax += 9; player.atk += 3; recalc(); player.hp = player.maxHp; } });
+    it.push({ s: 'levelup', t: `レベルアップ! LV${lv}に なった。`, f: () => { player.lv++; player.baseMax += 9; player.atk += 3; recalc(); player.hp = player.maxHp; } });
   }
   ks.forEach(x => { if (Math.random() < .4) it.push(dropItem(x)); });
   return it;
@@ -824,9 +860,9 @@ function doFight(t) {
   let dmg = atkT() + rnd(0, 3), crit = false;
   if (t.weak) { dmg *= 2; crit = true; }
   if (t.guard) { dmg = Math.ceil(dmg / 2); t.guard = false; }
-  const it = [{ t: `${crit ? 'じゃくてん! ' : ''}こうげき! ${t.name}に ${dmg}ダメージ。`, f: () => { t.hp = Math.max(0, t.hp - dmg); t.weak = false; t.blink = performance.now() + 450; } }];
+  const it = [{ s: crit ? 'crit' : 'attack', t: `${crit ? 'じゃくてん! ' : ''}こうげき! ${t.name}に ${dmg}ダメージ。`, f: () => { t.hp = Math.max(0, t.hp - dmg); t.weak = false; t.blink = performance.now() + 450; } }];
   if (t.hp - dmg <= 0) {
-    it.push({ t: `${t.name}を たおした!`, f: () => { t.dead = true; t.killed = true; } });
+    it.push({ s: 'kill', t: `${t.name}を たおした!`, f: () => { t.dead = true; t.killed = true; } });
     if (aliveList().length - 1 === 0) { it.push(...endItems(t)); battle.over = 'win'; }
     else it.push(...enemyTurn(t));
   } else { if (t.hp - dmg < t.max * .25 && Math.random() < .5) it.push({ t: say(t, 'low') }); it.push(...enemyTurn(null)); }
@@ -851,13 +887,13 @@ function doNeg(i, item) {
   if (t.e.pers === 'boss') d = 0;
   if (d > 0) d += talkT();
   t.res = (t.res || 0) + d;
-  const it = [{ t: `${t.name}に ${intro}` }, { t: say(t, d >= 18 ? 'good' : d > 0 ? 'mid' : 'bad') }];
+  const it = [{ t: `${t.name}に ${intro}` }, { t: say(t, d >= 18 ? 'good' : d > 0 ? 'mid' : 'bad'), s: d >= 18 ? 'talkgood' : d > 0 ? 'talkmid' : 'talkbad' }];
   if (t.res >= 100) {
     const id = pickLoot(t), gold = Math.ceil(t.e.gold / 2);
-    it.push({ t: say(t, 'win') }, { t: `${t.name}は ${ITEMS[id].n}と ${gold}クレジットを わたして さった。`, f: () => { give(id); player.gold += gold; t.dead = true; } });
+    it.push({ t: say(t, 'win') }, { t: `${t.name}は ${ITEMS[id].n}と ${gold}クレジットを わたして さった。`, s: 'item', f: () => { give(id); player.gold += gold; t.dead = true; } });
     if (aliveList().length > 1) it.push(...enemyTurn(t)); else it.push({ t: 'てきは いなくなった。' });
   } else {
-    if (d <= -20 && !t.angry) it.push({ t: `${t.name}は おこった!`, f: () => { t.angry = true; } });
+    if (d <= -20 && !t.angry) it.push({ s: 'angry', t: `${t.name}は おこった!`, f: () => { t.angry = true; } });
     if (t.res <= -40) it.push({ t: `${t.name}は もう はなしを きかない!`, f: () => { t.deaf = true; } });
     it.push(...enemyTurn(null));
   }
@@ -867,21 +903,21 @@ function doNeg(i, item) {
 // 探る: 敵のHPと攻撃力が分かり、50%で弱点を見つける（次の一撃が2倍）
 function doSearch(t) {
   const it = [
-    { t: `${t.name}を かいせきした。` },
+    { s: 'scan', t: `${t.name}を かいせきした。` },
     { t: () => `${t.name} HP${t.hp}/${t.max} ATK${t.e.atk}`, f: () => { t.known = true; } }
   ];
   it.push({ t: `せいかく:${PERS[t.e.pers].name} りかいど:${Math.max(0, t.res || 0)}%` });
   if (t.weak) it.push({ t: 'じゃくてんは わかっている。' });
-  else if (Math.random() < 0.5) it.push({ t: 'じゃくてんを みつけた! つぎの いちげきは 2ばい!', f: () => { t.weak = true; } });
+  else if (Math.random() < 0.5) it.push({ s: 'talkgood', t: 'じゃくてんを みつけた! つぎの いちげきは 2ばい!', f: () => { t.weak = true; } });
   else it.push({ t: 'すきは みつからない。' });
   queue(it.concat(enemyTurn(null)));
 }
 
 function battleRun() {
-  if (battle.boss) return queue([{ t: 'コアからは にげられない!' }].concat(enemyTurn(null)));
+  if (battle.boss) return queue([{ s: 'bump', t: 'コアからは にげられない!' }].concat(enemyTurn(null)));
   const chance = 0.6 - 0.1 * (aliveList().length - 1);
-  if (Math.random() < chance) { battle.over = 'run'; queue([{ t: 'うまく にげきった!' }]); }
-  else queue([{ t: "にげられなかった!" }].concat(enemyTurn(null)));
+  if (Math.random() < chance) { battle.over = 'run'; queue([{ s: 'flee', t: 'うまく にげきった!' }]); }
+  else queue([{ s: 'bump', t: "にげられなかった!" }].concat(enemyTurn(null)));
 }
 
 function runAct(t) { [doFight, openNeg, doSearch][battle.act](t); }
@@ -900,22 +936,23 @@ function battleKey(k) {
   const ok = k === ' ' || k === 'enter' || k === 'z';
   const back = k === 'x' || k === 'escape' || k === 'backspace';
   const prev = ['arrowup', 'arrowleft', 'w', 'a'].includes(k), nxt = ['arrowdown', 'arrowright', 's', 'd'].includes(k);
-  if (battle.phase === 'msg') { if (ok) next(); }
+  const P = () => sfx('cursor'), O = () => sfx('select'), B = () => sfx('cancel');
+  if (battle.phase === 'msg') { if (ok) { const q0 = battle.q[0]; if (!(q0 && (q0.s || q0.gen))) sfx('msg'); next(); } }
   else if (battle.phase === 'cmd') {
-    if (prev) battle.cursor = (battle.cursor + CMDS.length - 1) % CMDS.length;
-    else if (nxt) battle.cursor = (battle.cursor + 1) % CMDS.length;
-    else if (ok) chooseCmd();
+    if (prev) { battle.cursor = (battle.cursor + CMDS.length - 1) % CMDS.length; P(); }
+    else if (nxt) { battle.cursor = (battle.cursor + 1) % CMDS.length; P(); }
+    else if (ok) { O(); chooseCmd(); }
   } else if (battle.phase === 'neg') {
-    if (prev) battle.nc = (battle.nc + 4) % 5;
-    else if (nxt) battle.nc = (battle.nc + 1) % 5;
-    else if (ok) doNeg(battle.nc);
-    else if (back) { battle.phase = 'cmd'; message = 'どうする?'; }
+    if (prev) { battle.nc = (battle.nc + 4) % 5; P(); }
+    else if (nxt) { battle.nc = (battle.nc + 1) % 5; P(); }
+    else if (ok) { O(); doNeg(battle.nc); }
+    else if (back) { B(); battle.phase = 'cmd'; message = 'どうする?'; }
   } else if (battle.phase === 'target') {
     const al = aliveList();
-    if (prev) battle.tIdx = (battle.tIdx + al.length - 1) % al.length;
-    else if (nxt) battle.tIdx = (battle.tIdx + 1) % al.length;
-    else if (ok) runAct(al[battle.tIdx]);
-    else if (back) { battle.phase = 'cmd'; message = 'どうする?'; }
+    if (prev) { battle.tIdx = (battle.tIdx + al.length - 1) % al.length; P(); }
+    else if (nxt) { battle.tIdx = (battle.tIdx + 1) % al.length; P(); }
+    else if (ok) { O(); runAct(al[battle.tIdx]); }
+    else if (back) { B(); battle.phase = 'cmd'; message = 'どうする?'; }
   }
 }
 
@@ -983,9 +1020,261 @@ function drawBattleMenu() {
   drawText(`CR:${player.gold}`, x + 7, y + 64);
 }
 
+/* ===== MIDI出力 (BGM: 標準MIDIファイル再生 / 効果音: GM矩形波リード) ===== */
+const MIDI = { access: null, out: null, songs: {} };
+const MCFG = Object.assign({ out: '', ch: 16, prog: 81, vol: 100, on: false }, (() => { try { return JSON.parse(localStorage.getItem('ug-midi')) || {}; } catch (e) { return {}; } })());
+const saveCfg = () => { try { localStorage.setItem('ug-midi', JSON.stringify(MCFG)); } catch (e) {} };
+const sch = () => (MCFG.ch - 1) & 15;                       // 効果音に使うMIDIチャンネル(0始まり)。BGM側の同チャンネルは再生しない
+function msend(m, at) { try { if (MIDI.out) MIDI.out.send(m, at); } catch (e) {} }
+
+// --- SMFパーサ (format 0/1, テンポ変化対応) → [{t:ms, m:[status,d1,d2]}] ---
+function parseSMF(buf) {
+  const u = new Uint8Array(buf), d = new DataView(buf); let p = 0;
+  const tag = () => { const s = String.fromCharCode(u[p], u[p + 1], u[p + 2], u[p + 3]); p += 4; return s; };
+  if (u.length < 14 || tag() !== 'MThd') throw new Error('MIDIファイルではありません');
+  const nt = d.getUint16(10), div = d.getUint16(12); p = 14;
+  const fps = 256 - (div >> 8), tps = (div & 0x8000) ? (fps === 29 ? 29.97 : fps) * (div & 255) : 0;   // SMPTE時間コード: 1秒あたりのtick数
+  const ev = []; let endTick = 0, ord = 0;
+  for (let t = 0; t < nt && p + 8 <= u.length; t++) {
+    const id = tag(), len = d.getUint32(p); p += 4;
+    const end = Math.min(u.length, p + len);
+    if (id !== 'MTrk') { p = end; t--; continue; }
+    let tick = 0, run = 0, sx = null, sxTick = 0;
+    const vlq = () => { let v = 0, b; do { b = u[p++]; v = (v << 7) | (b & 127); } while ((b & 128) && p < end); return v; };
+    while (p < end) {
+      tick += vlq(); let s = u[p];
+      if (s === 0xFF) {
+        p++; const ty = u[p++], l = vlq();
+        if (ty === 0x51 && l === 3) ev.push({ tick, tempo: (u[p] << 16) | (u[p + 1] << 8) | u[p + 2], o: ord++ });
+        if (ty === 0x2F) endTick = Math.max(endTick, tick);
+        p += l; run = 0;
+      } else if (s === 0xF0 || s === 0xF7) {     // SysEx (F0=開始 / F7=継続・エスケープ)
+        p++; const l = vlq(), dat = Array.from(u.subarray(p, Math.min(end, p + l))); p += l; run = 0;
+        if (s === 0xF0) { sx = [0xF0, ...dat]; sxTick = tick; }
+        else if (sx) sx.push(...dat);
+        else if (dat.length && dat[0] >= 0x80) ev.push({ tick, m: dat, o: ord++ });
+        if (sx && sx[sx.length - 1] === 0xF7) { ev.push({ tick: sxTick, m: sx, o: ord++ }); sx = null; }
+      }
+      else {
+        if (s & 0x80) { run = s; p++; } else s = run;
+        if (!s) break;
+        const n = ((s & 0xF0) === 0xC0 || (s & 0xF0) === 0xD0) ? 1 : 2;
+        ev.push({ tick, m: n === 1 ? [s, u[p]] : [s, u[p], u[p + 1]], o: ord++ }); p += n;
+      }
+    }
+    p = end;
+  }
+  const rank = e => e.tempo !== undefined ? 0 : ((e.m[0] & 0xF0) === 0x80 || ((e.m[0] & 0xF0) === 0x90 && !e.m[2])) ? 1 : 2;
+  ev.sort((a, b) => a.tick - b.tick || rank(a) - rank(b) || a.o - b.o);
+  let tempo = 500000, lt = 0, ms = 0; const out = [];
+  for (const e of ev) {
+    ms += (e.tick - lt) * (tps ? 1000 / tps : tempo / div / 1000); lt = e.tick;
+    if (e.tempo !== undefined) tempo = e.tempo; else out.push({ t: ms, m: e.m });
+  }
+  const dur = endTick > lt ? ms + (endTick - lt) * (tps ? 1000 / tps : tempo / div / 1000) : ms;
+  return { ev: out, dur: Math.max(dur, 100) };
+}
+
+// --- BGMプレーヤ (先読みスケジューラ。曲末で先頭にループ) ---
+const BG = { ev: null, dur: 0, i: 0, t0: 0, on: false, want: undefined, quietUntil: 0 };
+let tickW = null, tickI = 0;
+try {
+  tickW = new Worker(URL.createObjectURL(new Blob(['let id;onmessage=e=>{clearInterval(id);if(e.data)id=setInterval(()=>postMessage(0),e.data)}'])));
+  tickW.onmessage = () => bgmTick();
+  tickW.onerror = () => { tickW = null; if (BG.on) tickSet(25); };
+} catch (e) { tickW = null; }
+function tickSet(ms) { if (tickW) tickW.postMessage(ms); else { clearInterval(tickI); if (ms) tickI = setInterval(bgmTick, ms); } }
+function bgmStart(key) {
+  bgmStop();
+  const s = MIDI.songs[key]; if (!s || !MIDI.out) return;
+  bgmReset();                                                 // 曲が変わるたびに音源の状態を初期化
+  BG.ev = s.ev; BG.dur = s.dur; BG.i = 0; BG.on = true;
+  BG.t0 = Math.max(performance.now() + 80, BG.quietUntil + 20);
+  tickSet(25);
+}
+function bgmTick() {
+  if (!BG.on) return;
+  const now = performance.now(), hz = now + 120, sc = sch();
+  for (let g = 0; g < 5000; g++) {
+    const e = BG.ev[BG.i];
+    if (!e) { if (BG.t0 + BG.dur > hz || !BG.ev.length) break; BG.t0 += BG.dur; BG.i = 0; continue; }
+    const at = BG.t0 + e.t;
+    if (at > hz) break;
+    if (at < now - 300) { bgmSilence(); BG.i = 0; BG.t0 = now + 160; continue; }   // 長時間停止した後は頭から再開
+    if (e.m[0] >= 0xF0 || (e.m[0] & 15) !== sc) msend(e.m, at);   // SysEx等のシステムメッセージは常に送る
+    BG.i++;
+  }
+}
+function bgmSilence() {
+  if (!MIDI.out) return;
+  const sc = sch(), now = performance.now();
+  for (let c = 0; c < 16; c++) if (c !== sc) for (const at of [undefined, now + 130]) {
+    msend([0xB0 | c, 123, 0], at); msend([0xB0 | c, 120, 0], at); msend([0xB0 | c, 121, 0], at);
+  }
+  BG.quietUntil = now + 130;
+}
+// 曲切り替え時の初期化: 前の曲が変えた音色・音量・ピッチベンド・RPN・エフェクト等をGM初期値に戻す(効果音chは除く)
+function bgmReset() {
+  if (!MIDI.out) return;
+  const sc = sch(), t0 = performance.now() + 135, at = t0 + (MIDI.sysex ? 60 : 0);   // bgmSilenceの全消音(+130ms)より後に送る
+  if (MIDI.sysex) msend([0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7], t0);                  // GM System On (音源全体を初期化)
+  for (let c = 0; c < 16; c++) {
+    if (c === sc) continue;
+    const cc = (n, v) => msend([0xB0 | c, n, v], at);
+    cc(121, 0);                                              // コントローラ全リセット
+    cc(64, 0); cc(1, 0); cc(11, 127);                        // サステイン / モジュレーション / エクスプレッション
+    cc(7, 100); cc(10, 64);                                  // ボリューム / パン
+    cc(91, 40); cc(93, 0);                                   // リバーブ / コーラス
+    cc(0, 0); cc(32, 0);                                     // バンクセレクト
+    cc(101, 0); cc(100, 0); cc(6, 2); cc(38, 0);             // ピッチベンド感度 = 2半音
+    cc(101, 127); cc(100, 127);                              // RPNヌル
+    msend([0xE0 | c, 0, 64], at);                            // ピッチベンド中央
+    if (c !== 9) msend([0xC0 | c, 0], at);                   // 音色をピアノに(ドラムch以外)
+  }
+  if (MIDI.sysex) sfxInit(at);                               // GMリセットで効果音chも戻るので再設定
+  BG.quietUntil = Math.max(BG.quietUntil, at + 5);
+}
+function bgmStop() { if (BG.on) { BG.on = false; tickSet(0); bgmSilence(); } }
+// 場面から流すべき曲を決める: f1〜f6=各階フィールド / b1〜b6=各階戦闘 / boss=ソブリン戦
+function bgmWant() {
+  if (!MIDI.out) return null;
+  if (anim.active && anim.type === 'encounter') return null;
+  if (battle) return (battle.quiet || battle.over === 'lose') ? null : battle.boss ? 'boss' : 'b' + (curFloor + 1);
+  return 'f' + (curFloor + 1);
+}
+function bgmSync() { const k = bgmWant(); if (k === BG.want) return; BG.want = k; if (k) bgmStart(k); else bgmStop(); }
+window.addEventListener('pagehide', bgmStop);
+
+// --- 効果音 (GM音色81 Lead 1 [Square] の短い音列) [開始ms, ノート, 長さms, ベロシティ] ---
+const SQ = (notes, step, dur, vel = 100) => notes.map((n, i) => [i * step, n, dur, vel]);
+const SFX = {
+  cursor: [[0, 76, 28, 80]],
+  select: [[0, 79, 45, 100], [50, 86, 90, 100]],
+  cancel: [[0, 74, 45, 90], [50, 67, 90, 90]],
+  msg: [[0, 88, 20, 55]],
+  step: [[0, 41, 22, 60]],
+  bump: [[0, 40, 70, 100], [70, 36, 100, 100]],
+  door: SQ([60, 64, 67, 72], 45, 50),
+  down: SQ([72, 67, 64, 60, 55], 70, 65),
+  up: SQ([55, 60, 64, 67, 72], 70, 65),
+  attack: SQ([91, 91, 91, 91, 91, 91], 40, 28, 110),           // ぴぴぴぴぴぴ
+  crit: SQ([91, 91, 91, 91, 91, 91, 96, 100], 40, 30, 120),
+  hurt: [[0, 67, 55, 110], [60, 62, 55, 110], [120, 55, 130, 110]],
+  kill: SQ([88, 84, 79, 76, 72, 67], 45, 45),
+  charge: SQ([48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72, 74], 55, 50, 90),
+  guard: [[0, 60, 60, 100], [70, 67, 110, 100]],
+  heal: SQ([72, 76, 79, 84, 88], 55, 60),
+  poison: [[0, 56, 70, 100], [80, 55, 70, 100], [160, 54, 70, 100], [240, 53, 140, 100]],
+  scan: SQ([84, 88, 91, 96], 50, 35, 90),
+  talkgood: SQ([79, 84, 88, 91], 70, 70),
+  talkmid: [[0, 72, 60, 90], [70, 76, 90, 90]],
+  talkbad: [[0, 64, 80, 100], [90, 60, 80, 100], [180, 55, 160, 100]],
+  angry: [[0, 50, 60, 110], [80, 50, 60, 110], [160, 50, 160, 110]],
+  flee: SQ([84, 82, 80, 78, 76, 74, 72, 70], 30, 28, 90),
+  summon: SQ([60, 67, 72, 79], 60, 55),
+  emp: SQ([96, 70, 90, 60, 84, 50, 78, 44, 70, 38], 28, 24, 110),
+  alarm: SQ([84, 72, 84, 72, 84, 72], 110, 95, 110),
+  bossalarm: SQ([79, 67, 79, 67, 79, 67, 79], 100, 90, 120),
+  item: [[0, 84, 40, 100], [50, 91, 100, 100]],
+  levelup: [[0, 72, 80, 100], [90, 76, 80, 100], [180, 79, 80, 100], [270, 84, 120, 100], [400, 79, 80, 100], [490, 84, 350, 110]],
+  victory: [[0, 72, 90, 100], [110, 76, 90, 100], [220, 79, 90, 100], [330, 84, 220, 110], [570, 79, 100, 100], [680, 84, 100, 100], [790, 88, 100, 100], [900, 91, 500, 110]],
+  lose: SQ([72, 68, 65, 60, 56, 53], 220, 200, 100)
+};
+function sfx(n) {
+  const d = SFX[n]; if (!d || !MIDI.out) return;
+  const c = sch(), now = performance.now() + 5;
+  for (const [t, note, dur, vel] of d) { msend([0x90 | c, note, vel], now + t); msend([0x80 | c, note, 0], now + t + dur); }
+}
+function sfxInit(at) {
+  if (!MIDI.out) return;
+  const c = sch();
+  msend([0xB0 | c, 121, 0], at); msend([0xC0 | c, (MCFG.prog - 1) & 127], at); msend([0xB0 | c, 7, MCFG.vol], at); msend([0xB0 | c, 10, 64], at);
+}
+
+// --- 読み込みの保存 (IndexedDB) ---
+const idb = new Promise(res => { try { const r = indexedDB.open('undergrid-midi', 1); r.onupgradeneeded = () => r.result.createObjectStore('f'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); } });
+async function idbPut(k, v) { const db = await idb; if (db) db.transaction('f', 'readwrite').objectStore('f').put(v, k); }
+async function idbClear() { const db = await idb; if (db) db.transaction('f', 'readwrite').objectStore('f').clear(); }
+async function idbAll() {
+  const db = await idb; if (!db) return [];
+  return new Promise(res => { const o = db.transaction('f').objectStore('f'), ks = o.getAllKeys(), vs = o.getAll(); vs.onsuccess = () => res(ks.result.map((k, i) => [k, vs.result[i]])); vs.onerror = () => res([]); });
+}
+
+// --- MIDIパネルUI ---
+const $ = id => document.getElementById(id);
+const SLOT_KEYS = [1, 2, 3, 4, 5, 6].map(i => 'f' + i).concat(['boss'], [1, 2, 3, 4, 5, 6].map(i => 'b' + i));
+const slotName = k => k === 'boss' ? 'BOSS' : `${k[0].toUpperCase()}${k[1]} ${ZONES[k[1] - 1].sh}`;
+const slotsEl = $('slots');
+function setSlotUI(k) {
+  const l = slotsEl.querySelector(`[data-k="${k}"]`), s = MIDI.songs[k];
+  l.classList.toggle('on', !!s); l.title = s ? s.name : '未設定'; l.querySelector('i').textContent = s ? '●' : '-';
+}
+async function loadSong(k, buf, name, save) {
+  try { const s = parseSMF(buf); s.name = name; MIDI.songs[k] = s; if (save) idbPut(k, { buf, name }); }
+  catch (e) { alert(`${name}: ${e.message}`); return; }
+  setSlotUI(k);
+  if (bgmWant() === k) BG.want = undefined;                    // 今かかっている曲なら差し替えて頭から
+}
+SLOT_KEYS.forEach(k => {
+  const l = document.createElement('label'); l.dataset.k = k;
+  l.innerHTML = `<span>${slotName(k)}</span><input type="file" accept=".mid,.midi,audio/midi,audio/x-midi"><i>-</i>`;
+  slotsEl.appendChild(l);
+  l.querySelector('input').addEventListener('change', async e => { const f = e.target.files[0]; if (f) await loadSong(k, await f.arrayBuffer(), f.name, true); e.target.value = ''; });
+});
+$('midimulti').addEventListener('change', async e => {
+  const miss = [];
+  for (const f of e.target.files) {
+    const n = f.name.toLowerCase(); let k = null, m;
+    if (/boss|ボス/.test(n)) k = 'boss';
+    else if ((m = n.match(/(field|フィールド)\D*([1-6])/))) k = 'f' + m[2];
+    else if ((m = n.match(/(battle|戦闘)\D*([1-6])/))) k = 'b' + m[2];
+    if (k) await loadSong(k, await f.arrayBuffer(), f.name, true); else miss.push(f.name);
+  }
+  if (miss.length) alert('ファイル名から割り当てできませんでした:\n' + miss.join('\n') + '\n(field1〜6 / battle1〜6 / boss を含む名前にするか、個別の枠から選んでください)');
+  e.target.value = '';
+});
+$('midiclear').addEventListener('click', () => { MIDI.songs = {}; idbClear(); SLOT_KEYS.forEach(setSlotUI); BG.want = undefined; $('midiclear').blur(); });
+
+function midiStatus() { $('midist').textContent = MIDI.out ? `出力: ${MIDI.out.name}${MIDI.sysex ? ' (SysEx可)' : ' (SysEx不可)'}` : (MIDI.access ? '出力先が未選択' : '未接続'); }
+function setOut(id) {
+  if ((MIDI.out && MIDI.out.id) === (id || undefined)) { midiStatus(); return; }
+  bgmStop();
+  MIDI.out = id && MIDI.access ? MIDI.access.outputs.get(id) || null : null;
+  MCFG.out = id || ''; saveCfg(); BG.want = undefined; sfxInit(); midiStatus();
+}
+function refreshOuts() {
+  const sel = $('midiout'), prev = sel.value || MCFG.out;
+  sel.innerHTML = '<option value="">(出力なし)</option>';
+  MIDI.access.outputs.forEach(o => { const op = document.createElement('option'); op.value = o.id; op.textContent = o.name; sel.appendChild(op); });
+  sel.value = [...MIDI.access.outputs.keys()].includes(prev) ? prev : '';
+  setOut(sel.value);
+}
+async function midiConnect(silent) {
+  if (!navigator.requestMIDIAccess) { if (!silent) alert('このブラウザは Web MIDI に未対応です (Chrome / Edge 推奨)'); return; }
+  try { MIDI.access = await navigator.requestMIDIAccess({ sysex: true }); MIDI.sysex = true; }
+  catch (e) {
+    try { MIDI.access = await navigator.requestMIDIAccess(); MIDI.sysex = false; }   // SysEx不許可でも他のイベントは再生
+    catch (e2) { if (!silent) alert('MIDIへのアクセスが許可されませんでした'); return; }
+  }
+  MCFG.on = true; saveCfg();
+  MIDI.access.onstatechange = refreshOuts; refreshOuts();
+}
+$('midibtn').addEventListener('click', () => { midiConnect(false); $('midibtn').blur(); });
+$('midiout').addEventListener('change', e => { setOut(e.target.value); e.target.blur(); });
+for (let i = 1; i <= 16; i++) { const o = document.createElement('option'); o.value = i; o.textContent = i; $('sfxch').appendChild(o); }
+$('sfxch').value = MCFG.ch; $('sfxprog').value = MCFG.prog; $('sfxvol').value = MCFG.vol;
+$('sfxch').addEventListener('change', e => { MCFG.ch = +e.target.value; saveCfg(); BG.want = undefined; sfxInit(); e.target.blur(); });
+$('sfxprog').addEventListener('change', e => { MCFG.prog = Math.max(1, Math.min(128, +e.target.value || 81)); e.target.value = MCFG.prog; saveCfg(); sfxInit(); });
+$('sfxvol').addEventListener('input', e => { MCFG.vol = +e.target.value; saveCfg(); if (MIDI.out) msend([0xB0 | sch(), 7, MCFG.vol]); });
+$('sfxtest').addEventListener('click', () => { sfxInit(); sfx('attack'); $('sfxtest').blur(); });
+midiStatus();
+idbAll().then(a => a.forEach(([k, v]) => { if (SLOT_KEYS.includes(k)) loadSong(k, v.buf, v.name, false); }));
+if (MCFG.on) midiConnect(true);
+
 /* ===== 入力 ===== */
 const keys = new Set();
 window.addEventListener('keydown', e => {
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   const k = e.key.toLowerCase();
   if (inv) { if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' ', 'enter', 'z', 'x', 'escape', 'backspace', 'tab', 'i'].includes(k)) e.preventDefault(); if (!e.repeat) invKey(k); return; }
   if (!battle && !anim.active && (k === 'i' || k === 'tab')) { e.preventDefault(); openInv('field'); return; }
