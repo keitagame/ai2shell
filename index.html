@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<title>UNDERGRID 2087 - 疑似3D近未来RPG</title>
+<title>AI2SHELL</title>
 <style>
   body {
     background-color: #080808;
@@ -18,6 +18,10 @@
   .stage { position: relative; width: 768px; height: 672px; border: 4px solid #333; background: #000; }
    .stage canvas { position: absolute; left: 0; top: 0; width: 768px; height: 672px; }
   #screen { image-rendering: pixelated; image-rendering: crisp-edges; }
+  .intro { position: absolute; left: 0; top: 0; width: 768px; height: 672px; background: #000; z-index: 20; cursor: pointer; }
+  .intro canvas { width: 768px; height: 672px; image-rendering: auto; }
+  .intro video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: none; }
+  .intro .skiphint { position: absolute; right: 12px; bottom: 10px; font-size: 12px; color: #aaa; background: rgba(0,0,0,.55); padding: 2px 8px; display: none; pointer-events: none; }
   .controls { margin-top: 10px; font-size: 13px; color: #888; }
   .loaders { margin-top: 6px; font-size: 12px; color: #888; display: flex; gap: 14px; }
   .loaders label { cursor: pointer; border: 1px solid #444; padding: 2px 8px; }
@@ -39,6 +43,11 @@
 
 <div class="stage">
   <canvas id="screen" width="256" height="224"></canvas>
+  <div class="intro" id="intro">
+    <video id="opv" playsinline preload="auto"></video>
+    <canvas id="hires"></canvas>
+    <div class="skiphint" id="skiphint">[Z / ENTER / CLICK] SKIP</div>
+  </div>
 </div>
 <div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定 [I/Tab] インベントリ（ドアは正面で前進すると開く／光るパッド=HP回復）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定（文字送り中に押すと全文表示） [X] 戻る ／ こうげき・じゅう(銃: ダンヤクを消費。ガード無視/全体/足止め/ため中断)・こうしょう・かいせき・どうぐ(スモーク/フラッシュ/バリア等)・ぼうぎょ・にげる</div>
 <div class="loaders">
@@ -47,6 +56,7 @@
   <label>天井画像<input type="file" accept="image/*" data-key="ceiling"></label>
   <label>ドア画像<input type="file" accept="image/*" data-key="door"></label>
   <label>階段画像<input type="file" accept="image/*" data-key="stairs"></label>
+  <label>オープニング動画(mp4)<input type="file" accept="video/mp4,video/*" id="openingfile"></label>
   <label>敵画像(複数可)<input type="file" accept="image/*" id="enemyfile" multiple></label>
 </div>
 
@@ -74,6 +84,7 @@
 </details>
 
 <script>
+let scene = 'splash';   // splash → opening(mp4) → title → game
 /* ===== マップ ===== */
 // 0=床 1=壁 2=ドア 3=下り 4=上り 5=修復パッド 7=ボス  (各ゾーンは31x31を自動生成)
 function mkRng(s){return()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
@@ -501,6 +512,7 @@ function actFromKeys() {
 }
 
 function loop(ts) {
+  if (scene !== 'game') { requestAnimationFrame(loop); return; }
   bgmSync();
   if (!anim.active && !battle && !inv) actFromKeys();
 
@@ -762,8 +774,8 @@ Object.assign(E0, { name: 'スライム', ai: ['attack', 'attack', 'guard'] });
 Object.assign(E1, { name: 'クモロボ', ai: ['attack', 'double', 'attack', 'virus'] });
 Object.assign(E2, { name: 'ドロイド', ai: ['attack', 'charge', 'guard', 'attack'] });
 const vr = (id, b, name, col, o) => { ENEMIES[id] = Object.assign({}, ENEMIES[b], { name, col: Object.assign({}, ENEMIES[b].col, col) }, o); };
-vr(3, 1, 'ネズミロボ', { p: '#a07040' }, { hp: 12, atk: 5, exp: 6, gold: 5, ai: ['attack', 'double'] });
-vr(4, 2, 'パンク', { w: '#ff60c0' }, { hp: 28, atk: 8, exp: 14, gold: 12, ai: ['attack', 'virus', 'guard', 'attack'] });
+vr(3, 1, 'ロボット1', { p: '#a07040' }, { hp: 12, atk: 5, exp: 6, gold: 5, ai: ['attack', 'double'] });
+vr(4, 2, 'ロボット2', { w: '#ff60c0' }, { hp: 28, atk: 8, exp: 14, gold: 12, ai: ['attack', 'virus', 'guard', 'attack'] });
 vr(5, 0, 'ハンバイキ', { g: '#d0a030' }, { hp: 24, atk: 6, exp: 12, gold: 15, ai: ['repair', 'attack', 'summon', 'attack'] });
 vr(6, 0, 'ドクヘドロ', { g: '#a0c020' }, { hp: 34, atk: 8, exp: 18, gold: 10, ai: ['virus', 'attack', 'repair'] });
 vr(7, 1, 'ヒルロボ', { p: '#40a060' }, { hp: 30, atk: 9, exp: 20, gold: 12, ai: ['drain', 'attack', 'drain', 'guard'] });
@@ -821,7 +833,7 @@ function startBattle(boss) {
   queue([{ t: `${list.map(x => x.name).join(' ')}が あらわれた!` }, { t: say(list[0], 'hello') }]);
 }
 
-const CMDS = ['こうげき', 'じゅう', 'こうしょう', 'かいせき', 'どうぐ', 'ぼうぎょ', 'にげる'];
+const CMDS = ['ATK', 'GUN', 'NEG', 'HACK', 'TOOL', 'DEF', 'ESC'];
 const aliveList = () => battle.en.filter(x => !x.dead);
 
 function queue(items) { battle.q = items; battle.phase = 'msg'; next(); }
@@ -1083,7 +1095,7 @@ function gameOver() {
   curFloor = 0; MAP = FLOORS[0]; explored = exploredAll[0];
   player.x = START[0][0]; player.y = START[0][1]; stepsSince = 0; player.poison = 0; applyZone(); faceOpen();
   updateExplored();
-  message = 'きんきゅうだっしゅつ! いりぐちで さいきどう。 クレジットが はんぶんに なった。';
+  message = '...';
   dirty = true;
 }
 
@@ -1148,7 +1160,7 @@ function drawBattleMenu() {
     drawText(`CR:${player.gold}`, x + 7, y + 64);
     return;
   }
-  drawText(`つぎ:${player.lv * player.lv * 10 - player.exp}`, x + 7, y + 55);
+  drawText(`NEXT:${player.lv * player.lv * 10 - player.exp}`, x + 7, y + 55);
   drawText(`CR:${player.gold}`, x + 7, y + 64);
 }
 
@@ -1269,7 +1281,7 @@ function bgmReset() {
 function bgmStop() { if (BG.on) { BG.on = false; tickSet(0); bgmSilence(); } }
 // 場面から流すべき曲を決める: f1〜f6=各階フィールド / b1〜b6=各階戦闘 / boss=ソブリン戦
 function bgmWant() {
-  if (!MIDI.out) return null;
+  if (!MIDI.out || scene !== 'game') return null;
   if (anim.active && anim.type === 'encounter') return null;
   if (battle) return (battle.quiet || battle.over === 'lose') ? null : battle.boss ? 'boss' : 'b' + (curFloor + 1);
   return 'f' + (curFloor + 1);
@@ -1413,6 +1425,7 @@ if (MCFG.on) midiConnect(true);
 /* ===== 入力 ===== */
 const keys = new Set();
 window.addEventListener('keydown', e => {
+  if (scene !== 'game') return;
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   const k = e.key.toLowerCase();
   if (inv) { if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' ', 'enter', 'z', 'x', 'escape', 'backspace', 'tab', 'i'].includes(k)) e.preventDefault(); if (!e.repeat) invKey(k); return; }
@@ -1429,6 +1442,196 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 window.addEventListener('blur', () => keys.clear());
+
+/* ===== オープニング(mp4) / タイトル画面 (高解像度) ===== */
+(() => {
+  const LOGO = new Image(); LOGO.src = 'data:image/png;base64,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k+377+XayDeUzbl8KACURwgBEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAKEiGf3S7Hmecj3/mGYBoIVyKEwBDDuE7OZ8I/3nPngIQKoTjL3+acT7v7Xj+BCDWE2H7IN8j4dSOAhAthE2zn206j+0oAGmVsgQACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAMW2lf8rlZdKHj/OGfX+e8uF1veIDJv1Ott4Z0k1W2l7EVq84U5rdpHvKOvdWLJJG1/R7DYi9s4Oa7KoDb7+kK1DCWfYCITxK/Piv5Zx6e5j28aOeJ/vN7peX85KOs71+9yK2Cysm+yDy4FNHt73iMD4qaWe3TPZ/jj0RPmdkRx8mfsbFjM+E49dTR9c5uPql1Lfb7r693Nsr6pGv845r/L3XizpTOnd28u6FxPe7nvG0qN98s8976ck/PqwGY/KkrMmOJ71e8GK7PnnuA35ZAcBwpX9rtJ2mPjdMMs4n+cm++3vi7cPEG4W97snO6pIOnrr7oeZoUdRkr/Z7WmT9YUzfp8XnQ9pZk91Y155/XTwRAjBk/nwCACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBoCf/AfgGZQPSawdLAAAAAElFTkSuQmCC';
+  const intro = $('intro'), cv = $('hires'), g = cv.getContext('2d'), vid = $('opv'), hint = $('skiphint');
+  const W = 768, H = 672;
+  // 内部解像度: 表示(768x672)の2〜4倍。Retina等では devicePixelRatio に合わせて描く
+  const S = Math.min(4, Math.max(2, Math.ceil(window.devicePixelRatio || 1)));
+  cv.width = W * S; cv.height = H * S;
+  let sceneT = performance.now(), sel = 0, vidFailed = false, fadeT = 0, started = false;
+  const items = () => vidFailed ? ['START'] : ['START', 'OPENING'];
+
+  // --- 5x7 ビットマップ文字 (タイトル用。拡大しても輪郭がシャープ) ---
+  const F = {
+    U: '10001100011000110001100011000101110', N: '10001110011010110101101011001110001',
+    D: '11110100011000110001100011000111110', E: '11111100001000011110100001000011111',
+    R: '11110100011000111110101001001010001', G: '01110100011000010111100011000101111',
+    I: '01110001000010000100001000010001110', '2': '01110100010000100110010001000011111',
+    '0': '01110100011001110101110011000101110', '8': '01110100011000101110100011000101110',
+    '7': '11111000010001000100010000100001000'
+  };
+  function word(txt, x, y, px, gap, fill) {         // 左上(x,y)からpx角のドットで描画
+    g.fillStyle = fill;
+    for (const ch of txt) {
+      const bm = F[ch];
+      if (bm) for (let i = 0; i < 35; i++) if (bm[i] === '1') g.fillRect(x + (i % 5) * px, y + ((i / 5) | 0) * px, px, px);
+      x += 5 * px + gap;
+    }
+  }
+  const wordW = (txt, px, gap) => txt.length * (5 * px + gap) - gap;
+
+  // --- 走査線(1回だけ作る) ---
+  const sl = document.createElement('canvas'); sl.width = 4; sl.height = 4 * S;
+  { const c = sl.getContext('2d'); c.fillStyle = 'rgba(0,0,0,.28)'; c.fillRect(0, 2 * S, 4, 2 * S); }
+  const slPat = g.createPattern(sl, 'repeat');
+
+  // --- 背景: 近未来の回廊(ワイヤーフレーム)が奥から迫る ---
+  function corridor(t) {
+    const vx = W / 2, vy = H * 0.40;
+    g.fillStyle = '#04060c'; g.fillRect(0, 0, W, H);
+    const gr = g.createRadialGradient(vx, vy, 10, vx, vy, 520);
+    gr.addColorStop(0, 'rgba(0,200,255,.22)'); gr.addColorStop(.5, 'rgba(120,20,60,.10)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    const sp = (t / 1400) % 1, N = 14;
+    g.lineWidth = 1.2;
+    for (let k = N; k >= 0; k--) {                  // 奥→手前へ
+      const z = k + 1 - sp, s = 1 / z * 1.9;        // 距離→拡大率
+      const hw = W * 0.5 * s, hh = H * 0.5 * s;
+      const a = Math.min(1, 1.15 / (z * .55 + .3)) * (k === N ? 1 - sp : 1);
+      g.strokeStyle = `rgba(0,${200 + (k % 2) * 30},255,${a * .55})`;
+      g.strokeRect(vx - hw, vy - hh, hw * 2, hh * 2);
+    }
+    // 放射線 (床・天井・壁のライン)
+    g.strokeStyle = 'rgba(0,190,255,.28)';
+    const far = 1 / (N + 1) * 1.9, farW = W * .5 * far, farH = H * .5 * far;
+    for (let i = -4; i <= 4; i++) {
+      const fx = i / 4;
+      for (const sgn of [-1, 1]) {
+        g.beginPath(); g.moveTo(vx + fx * farW, vy + sgn * farH); g.lineTo(vx + fx * W * 1.6, vy + sgn * H * 1.1); g.stroke();
+      }
+    }
+    for (let j = -2; j <= 2; j++) for (const sgn of [-1, 1]) {
+      const fy = j / 2;
+      g.beginPath(); g.moveTo(vx + sgn * farW, vy + fy * farH); g.lineTo(vx + sgn * W * 1.1, vy + fy * H * 1.6); g.stroke();
+    }
+    // 赤いスキャンバー
+    const by = ((t / 22) % (H + 200)) - 100;
+    const bg = g.createLinearGradient(0, by - 40, 0, by + 40);
+    bg.addColorStop(0, 'rgba(255,40,50,0)'); bg.addColorStop(.5, 'rgba(255,40,50,.10)'); bg.addColorStop(1, 'rgba(255,40,50,0)');
+    g.fillStyle = bg; g.fillRect(0, by - 40, W, 80);
+  }
+  function finish() {                               // 走査線 + ビネット
+    g.fillStyle = slPat; g.save(); g.scale(1 / S, 1 / S); g.fillRect(0, 0, W * S, H * S); g.restore();
+    const v = g.createRadialGradient(W / 2, H / 2, H * .35, W / 2, H / 2, H * .85);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.7)');
+    g.fillStyle = v; g.fillRect(0, 0, W, H);
+  }
+  const font = (px, w) => `${w || 'bold'} ${px}px "Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",monospace`;
+  function logoAt(cx, y, w, a) {
+    if (!LOGO.complete || !LOGO.naturalWidth) return;
+    const h = w * LOGO.naturalHeight / LOGO.naturalWidth;
+    g.globalAlpha = a; g.imageSmoothingQuality = 'high'; g.drawImage(LOGO, cx - w / 2, y, w, h); g.globalAlpha = 1;
+    return h;
+  }
+
+  // --- 画面ごとの描画 ---
+  function drawSplash(t) {
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+    const a = Math.min(1, t / 900);
+    {
+      g.fillStyle = '#888'; g.font = font(15); g.textAlign = 'center'; g.fillText('PRESS ANY KEY / CLICK', W / 2, H / 2);
+    }
+  }
+  function drawTitle(t, now) {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    const rise = 1, lw = 720;
+    logoAt(W / 2, 190 + (1 - rise) * -30, lw, rise);
+    // メニュー
+    {
+      const m = items(), my = 480;
+      m.forEach((s, i) => {
+        const on = i === sel, yy = my + i * 44;
+        g.font = font(26); g.textAlign = 'center';
+        if (on) {
+          g.fillStyle = 'rgba(255,48,48,.10)'; g.fillRect(W / 2 - 130, yy - 28, 260, 40);
+          g.fillStyle = '#ff3030'; g.fillRect(W / 2 - 130, yy - 28, 4, 40); g.fillRect(W / 2 + 126, yy - 28, 4, 40);
+          g.fillText('▶', W / 2 - 100, yy);
+        }
+        g.fillStyle = on ? '#000' : '#999'; g.fillText(s === 'START' ? 'S T A R T' : 'O P E N I N G', W / 2, yy);
+      });
+    }
+    // フッタ
+    g.font = font(13, 'normal'); g.fillStyle = '#888'; g.textAlign = 'center';
+    g.fillText('[↑↓] SELECT   [Z / ENTER / CLICK] DECIDE', W / 2, H - 56);
+    // 暗転からのフェードイン
+  }
+
+  // --- 状態遷移 ---
+  const to = s => { scene = s; sceneT = performance.now(); };
+  function toTitle() {
+    vid.pause(); vid.style.display = 'none'; hint.style.display = 'none'; cv.style.display = 'block'; sel = 0; to('title');
+  }
+  function playOpening() {
+    if (vidFailed) return toTitle();
+    cv.style.display = 'none'; vid.style.display = 'block'; hint.style.display = 'block'; to('opening');
+    try { vid.currentTime = 0; } catch (e) { }
+    const p = vid.play(); if (p && p.catch) p.catch(() => { if (scene === 'opening') toTitle(); });
+  }
+  function startGame() {
+    if (started) return; started = true; sfx('door'); enterGame();
+  }
+  function enterGame() {
+    intro.style.display = 'none'; scene = 'game'; keys.clear(); dirty = true; BG.want = undefined;
+    canvas_focus();
+  }
+  function canvas_focus() { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
+  function decide() {
+    const s = items()[sel];
+    if (s === 'START') startGame(); else if (s === 'OPENING') { sfx('door'); playOpening(); }
+  }
+  function onInput(k) {                              // k: 正規化したキー名 or 'click'
+    if (scene === 'splash') { if (performance.now() - sceneT > 300) playOpening(); return; }
+    if (scene === 'opening') { if (['z', 'enter', ' ', 'escape', 'x', 'click'].includes(k)) toTitle(); return; }
+    if (scene === 'title') {
+      
+      const n = items().length;
+      if (k === 'arrowup' || k === 'w') { sel = (sel + n - 1) % n; sfx('step'); }
+      else if (k === 'arrowdown' || k === 's') { sel = (sel + 1) % n; sfx('step'); }
+      else if (k === 'z' || k === 'enter' || k === ' ') decide();
+    }
+  }
+
+  window.addEventListener('keydown', e => {
+    if (scene === 'game' || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'enter', 'tab'].includes(e.key.toLowerCase())) e.preventDefault();
+    if (!e.repeat || scene === 'title') onInput(e.key.toLowerCase());
+  });
+  intro.addEventListener('pointerdown', e => {
+    if (scene === 'title') {                         // メニュー項目をクリック
+      const r = cv.getBoundingClientRect(), y = (e.clientY - r.top) * H / r.height;
+      const i = Math.floor((y - (480 - 28)) / 44);
+      if (i >= 0 && i < items().length) { sel = i; decide(); }
+    } else onInput('click');
+  });
+  vid.addEventListener('ended', () => { if (scene === 'opening') toTitle(); });
+  vid.addEventListener('error', () => { vidFailed = true; if (scene === 'opening') toTitle(); });
+  vid.src = 'opening.mp4'; vid.load();               // index.html と同じフォルダの opening.mp4
+  $('openingfile').addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    vidFailed = false; vid.src = URL.createObjectURL(f); vid.load();
+    if (scene === 'title') { sel = 1; } e.target.value = '';
+  });
+
+  function frame(now) {
+    if (scene === 'game') return;
+    const t = now - sceneT;
+    if (scene === 'splash') drawSplash(t);
+    else if (scene === 'title') drawTitle(t, now);
+    else if (scene === 'fadeout') {                  // 決定 → 白フラッシュ → 暗転 → ゲーム
+      drawTitle(1e5, now);
+      const a = Math.min(1, t / 700);
+      g.fillStyle = `rgba(255,255,255,${Math.max(0, .8 - t / 200)})`; g.fillRect(0, 0, W, H);
+      g.fillStyle = `rgba(0,0,0,${a})`; g.fillRect(0, 0, W, H);
+      if (t >= 750) { enterGame(); return; }
+    }
+    requestAnimationFrame(frame);
+  }
+  g.setTransform(S, 0, 0, S, 0, 0);
+  requestAnimationFrame(frame);
+})();
 
 applyZone(); faceOpen(); updateExplored();
 requestAnimationFrame(loop);
