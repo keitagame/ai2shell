@@ -49,7 +49,7 @@
     <div class="skiphint" id="skiphint">[Z / ENTER / CLICK] SKIP</div>
   </div>
 </div>
-<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定 [I/Tab] インベントリ（ドアは正面で前進すると開く／光るパッド=HP回復）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定（文字送り中に押すと全文表示） [X] 戻る ／ こうげき・じゅう(銃: ダンヤクを消費。ガード無視/全体/足止め/ため中断)・こうしょう・かいせき・どうぐ(スモーク/フラッシュ/バリア等)・ぼうぎょ・にげる</div>
+<div class="controls">[↑/W] 前進 [↓/S] 後退 [←/A] 左回転 [→/D] 右回転 [Z/Enter] 決定 [I/Tab] インベントリ（ドアは正面で前進すると開く／光るパッド=HP回復／緑のゆか=安全地帯(敵が出ない・HP回復・やられたらここで復活)／金色のカベ=ショップ(正面で前進すると開く)）<br>戦闘: [↑↓] コマンド選択 [←→] 対象選択 [Z/Enter] 決定（文字送り中に押すと全文表示） [X] 戻る ／ こうげき・じゅう(銃: ダンヤクを消費。ガード無視/全体/足止め/ため中断)・こうしょう・かいせき・どうぐ(スモーク/フラッシュ/バリア等)・ぼうぎょ・にげる</div>
 <div class="loaders">
   <label>壁画像<input type="file" accept="image/*" data-key="wall"></label>
   <label>床画像<input type="file" accept="image/*" data-key="floor"></label>
@@ -96,6 +96,39 @@ const ZONES = [
   { name: 'スカイ タワー', sh: 'タワー', type: 'plaza', n: 12, door: 0, tint: [.85, 1.0, 1.4] },
   { name: 'データ コア', sh: 'コア', type: 'maze', door: .1, tint: [.5, 1.2, 1.2] }
 ];
+// 安全地帯: (cx,cy)から depth マス以内の床(0)を 6 にし、いちばん近いカベ1マスをショップ端末(8)にする。戻り値は復活地点
+function carveSafe(m, cx, cy, depth) {
+  const W = m[0].length, H = m.length, seen = new Set([cy * W + cx]), cells = [], N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  let fr = [[cx, cy]];
+  for (let d = 0; d <= depth && fr.length; d++) {
+    const nx = [];
+    for (const [x, y] of fr) {
+      if (m[y][x] === 0) { m[y][x] = 6; cells.push([x, y]); }
+      if (d === depth) continue;
+      for (const [dx, dy] of N4) {
+        const a = x + dx, b = y + dy;
+        if (a < 1 || b < 1 || a >= W - 1 || b >= H - 1 || seen.has(b * W + a)) continue;
+        const v = m[b][a]; if (v === 1 || v === 8) continue;
+        seen.add(b * W + a); nx.push([a, b]);
+      }
+    }
+    fr = nx;
+  }
+  if (!cells.length) return null;
+  let best = null, bd = 1e9;
+  cells.forEach(([x, y]) => N4.forEach(([dx, dy]) => {
+    const a = x + dx, b = y + dy;
+    if (a < 0 || b < 0 || a >= W || b >= H || m[b][a] !== 1) return;
+    const dd = (a - cx) ** 2 + (b - cy) ** 2;
+    if (dd < bd) { bd = dd; best = [a, b]; }
+  }));
+  if (!best) cells.slice(1).forEach(([x, y]) => {   // 広場: まわり8マスが全部あいている床なら、柱にしても道はふさがらない
+    const dd = (x - cx) ** 2 + (y - cy) ** 2;
+    if (dd < bd && [-1, 0, 1].every(j => [-1, 0, 1].every(i => (i || j) ? [0, 5, 6].includes((m[y + j] || [])[x + i]) : true))) { bd = dd; best = [x, y]; }
+  });
+  if (best) m[best[1]][best[0]] = 8;
+  return { x: cells[0][0], y: cells[0][1] };
+}
 function genZone(z, seed, idx) {
   const W = 31, H = 31, r = mkRng(seed), ri = (a, b) => a + Math.floor(r() * (b - a + 1)), last = idx === ZONES.length - 1;
   const m = Array.from({ length: H }, () => Array(W).fill(1));
@@ -153,10 +186,13 @@ function genZone(z, seed, idx) {
   [mx / 3, mx * 2 / 3].forEach(t => { const p = pick(t); if (p) m[p[1]][p[0]] = 5; });
   m[far[1]][far[0]] = last ? 7 : 3;
   if (idx > 0) m[start[1]][start[0]] = 4;
-  return { m, start };
+  // 安全地帯: 入口(開始地点)と中間地点に1か所ずつ。乱数は使わないので既存のマップ生成は変わらない
+  const safe = [];
+  [start, pick(mx / 2)].forEach(c => { if (!c) return; const sp = carveSafe(m, c[0], c[1], 4); if (sp) safe.push(sp); });
+  return { m, start, safe };
 }
-const FLOORS = [], START = [];
-ZONES.forEach((z, i) => { const g = genZone(z, 1000 + i * 77, i); FLOORS.push(g.m); START.push(g.start); });
+const FLOORS = [], START = [], SAFE = [];
+ZONES.forEach((z, i) => { const g = genZone(z, 1000 + i * 77, i); FLOORS.push(g.m); START.push(g.start); SAFE.push(g.safe); });
 let curFloor = 0;
 let MAP = FLOORS[0];
 
@@ -174,10 +210,10 @@ const TEXTURE_FILES = {
 
 const exploredAll = FLOORS.map(m => m.map(r => r.map(() => false)));
 let explored = exploredAll[0];
-let player = { x: START[0][0], y: START[0][1], dir: 2, steps: 0, poison: 0, hp: 30, maxHp: 30, baseMax: 30, atk: 6, inv: { pack: 2, detox: 1, mag: 1, smoke: 1 }, equip: { weapon: 'pipe', armor: null, acc: null, gun: 'pistol' }, lv: 1, exp: 0, gold: 0, ammo: 12 };
+let player = { x: START[0][0], y: START[0][1], dir: 2, steps: 0, poison: 0, hp: 30, maxHp: 30, baseMax: 30, atk: 6, inv: { pack: 2, detox: 1, mag: 1, smoke: 1 }, equip: { weapon: 'pipe', armor: null, acc: null, gun: 'pistol' }, lv: 1, exp: 0, gold: 30, ammo: 12, safe: { f: 0, x: START[0][0], y: START[0][1] }, inSafe: true };
 let battle = null, stepsSince = 0;
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
-let message = 'ゾーン1 ガードシタ スラムガイ。 かいだんを さがして おりよう。';
+let message = 'ゾーン1 ガードシタ スラムガイ。 ここは あんぜんちたい。 きんいろの かべの ショップで かいものが できる。 かいだんを さがして おりよう。';
 
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 const DIR_NAMES = ['N', 'E', 'S', 'W'];
@@ -282,6 +318,21 @@ const textures = {
 
 textures.pad = makeTex(64, 64, (x, y) => { const d = Math.max(Math.abs(x - 32), Math.abs(y - 32)); return (d < 20 && d > 15) || d < 6 ? pack(80, 255, 200) : pack(20, 60 + hash(x, y) * 20, 50); });
 textures.boss = makeTex(64, 64, (x, y) => (x + y) % 16 < 8 ? pack(200, 20, 40) : pack(30, 0, 10));
+textures.safe = makeTex(64, 64, (x, y) => {      // 安全地帯: ほんのり光る緑のタイル
+  const e = Math.min(x % 32, y % 32, 31 - x % 32, 31 - y % 32), g = (hash(x, y) - 0.5) * 12;
+  return e < 2 ? pack(150 + g, 255, 190 + g) : pack(28 + g, 98 + e * 1.2 + g, 66 + e + g);
+});
+textures.shop = makeTex(64, 64, (x, y) => {      // ショップ端末: 金の枠・青い画面・コインのマーク・ボタン
+  const g = (hash(x, y) - 0.5) * 10;
+  if (x < 3 || x > 60 || y < 3 || y > 60) return pack(220 + g, 170 + g, 40);
+  if (x >= 10 && x < 54 && y >= 9 && y < 41) {
+    const d = Math.hypot(x - 32, y - 25);
+    if ((d < 11 && d >= 8) || (Math.abs(x - 32) < 2 && y >= 18 && y < 33)) return pack(255, 220, 90);
+    return y % 4 === 0 ? pack(26, 70, 120) : pack(36, 100, 160 + g);
+  }
+  if (y >= 47 && y < 55 && x >= 8 && x < 56 && x % 14 >= 4 && x % 14 < 12) return pack(240, 200, 60);
+  return pack(22 + g, 26 + g, 52 + g);
+});
 const baseTex = textures, userTex = {}, zoneTex = {};
 const tintTex = (t, m) => ({ w: t.w, h: t.h, data: t.data.map(c => { const f = (v, k) => Math.min(255, v * k) | 0; return pack(f(c & 255, m[0]), f((c >> 8) & 255, m[1]), f((c >> 16) & 255, m[2])); }) });
 let TX = textures;
@@ -346,7 +397,7 @@ const FOV = 0.66;
 
 function isWall(x, y) {
   if (y < 0 || y >= MAP.length || x < 0 || x >= MAP[0].length) return true;
-  return MAP[y][x] === 1 || MAP[y][x] === 2;
+  const v = MAP[y][x]; return v === 1 || v === 2 || v === 8;
 }
 
 function shadeColor(c, s) {
@@ -380,7 +431,7 @@ function renderScene(fx, fy, angDeg) {
       const u = wx - Math.floor(wx), v = wy - Math.floor(wy);
       buf[cRow + x] = shadeColor(cT.data[((v * cT.h) | 0) * cT.w + ((u * cT.w) | 0)], s);
       const row = MAP[Math.floor(wy)], cv = row ? row[Math.floor(wx)] : 0;
-      const ft = (cv === 3 || cv === 4) ? TX.stairs : cv === 5 ? TX.pad : cv === 7 ? TX.boss : fT;
+      const ft = (cv === 3 || cv === 4) ? TX.stairs : cv === 5 ? TX.pad : cv === 7 ? TX.boss : cv === 6 ? TX.safe : fT;
       buf[fRow + x] = shadeColor(ft.data[((v * ft.h) | 0) * ft.w + ((u * ft.w) | 0)], s);
       wx += stepX; wy += stepY;
     }
@@ -404,7 +455,7 @@ function renderScene(fx, fy, angDeg) {
     const top = half - lineH / 2;
     let wallX = side === 0 ? posY + perp * ry : posX + perp * rx;
     wallX -= Math.floor(wallX);
-    const wT = (MAP[my] && MAP[my][mx]) === 2 ? TX.door : TX.wall;
+    const wc = MAP[my] && MAP[my][mx], wT = wc === 2 ? TX.door : wc === 8 ? TX.shop : TX.wall;
     const tx = Math.min(wT.w - 1, (wallX * wT.w) | 0);
     const s = fog(perp) * (side === 1 ? 0.72 : 1);
     const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(RH - 1, Math.ceil(top + lineH));
@@ -418,7 +469,8 @@ function renderScene(fx, fy, angDeg) {
 }
 
 /* ===== UI ===== */
-const MINI_COL = { 1: '#40a0c0', 2: '#c08040', 3: '#ffff80', 4: '#80ff80', 5: '#40ffd0', 7: '#ff4040' };
+const MINI_COL = { 1: '#40a0c0', 2: '#c08040', 3: '#ffff80', 4: '#80ff80', 5: '#40ffd0', 6: '#208050', 7: '#ff4040', 8: '#ffc030' };
+const isSafe = () => ((MAP[player.y] || [])[player.x]) === 6;
 function drawMinimap() {
   const cell = 5, R = 5, ox = MMAP.x + 6, oy = MMAP.y + 14;
   drawText(ZONES[curFloor].sh, MMAP.x + 6, MMAP.y + 4);
@@ -446,7 +498,8 @@ function drawUI() {
   drawText(`${DIR_NAMES[player.dir]} ${clock()}`, STAT.x + 6, STAT.y + 39);
 
   drawWindow(MMAP.x, MMAP.y, MMAP.w, MMAP.h);
-  if (battle) drawBattleMenu(); else drawMinimap();
+  if (battle) drawBattleMenu();
+  else { drawMinimap(); if (isSafe()) { ctx.strokeStyle = '#40ff90'; ctx.strokeRect(MMAP.x + 2.5, MMAP.y + 2.5, MMAP.w - 5, MMAP.h - 5); } }
 
   drawWindow(MSG.x, MSG.y, MSG.w, MSG.h);
   if (tw.text !== message) { tw.text = message; tw.start = performance.now(); tw.last = 0; }
@@ -457,11 +510,16 @@ function drawUI() {
 }
 
 function drawAll(fx, fy, ang) {
+  if (shop) return drawShop();
   if (inv) return drawInventory();
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawWindow(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
-  if (battle) drawBattleView(); else renderScene(fx, fy, ang);
+  if (battle) drawBattleView();
+  else {
+    renderScene(fx, fy, ang);
+    if (isSafe()) { ctx.fillStyle = 'rgba(0,24,8,0.7)'; ctx.fillRect(VIEW.x + 4, VIEW.y + 4, 36, 12); drawText('SAFE', VIEW.x + 6, VIEW.y + 7); }
+  }
   drawUI();
 }
 
@@ -489,6 +547,8 @@ function doMove(sign) {
   if (!isWall(nx, ny)) {
     message = sign > 0 ? "ぜんしん した。" : "こうたい した。"; sfx('step');
     start({ type: 'move', dur: 380, ease: easeInOutSine, nx, ny });
+  } else if (sign > 0 && (MAP[ny] || [])[nx] === 8) {
+    openShop();
   } else if ((MAP[ny] || [])[nx] === 2) {
     MAP[ny][nx] = 0;
     message = "ドアが ひらいた。"; sfx('door');
@@ -514,7 +574,7 @@ function actFromKeys() {
 function loop(ts) {
   if (scene !== 'game') { requestAnimationFrame(loop); return; }
   bgmSync();
-  if (!anim.active && !battle && !inv) actFromKeys();
+  if (!anim.active && !battle && !inv && !shop) actFromKeys();
 
   if (anim.active) {
     const t = Math.min(1, (ts - anim.start) / anim.dur);
@@ -571,13 +631,23 @@ function changeFloor(delta) {
   faceOpen(); applyZone(); sfx(delta > 0 ? 'down' : 'up');
   message = `ゾーン${nf + 1} ${ZONES[nf].name}へ ${delta > 0 ? 'おりた' : 'のぼった'}。`;
   stepsSince = 0;
+  if (delta > 0 && SAFE[nf][0]) player.safe = { f: nf, x: SAFE[nf][0].x, y: SAFE[nf][0].y };   // 新しいゾーンの入口が復活地点になる
 }
 
 function afterStep() {
-  const cv = MAP[player.y][player.x];
+  const cv = MAP[player.y][player.x], was = player.inSafe;
+  player.inSafe = cv === 6;
   if (cv === 3) return changeFloor(1);
   if (cv === 4) return changeFloor(-1);
   if (cv === 5) { player.hp = player.maxHp; player.poison = 0; sfx('heal'); message = 'ほしゅうパッドで HPが ぜんかいふく した。'; return; }
+  if (cv === 6) {   // 安全地帯: 敵が出ない・1歩ごとにHPが少し回復・ここが復活地点
+    stepsSince = 0; player.safe = { f: curFloor, x: player.x, y: player.y }; player.poison = 0;
+    const d = Math.min(player.maxHp - player.hp, Math.max(1, Math.ceil(player.maxHp / 12)));
+    player.hp += d;
+    if (!was) { sfx('safe'); message = 'あんぜんちたい。 ここでは てきが でない。 あるくと HPが すこしずつ かいふく する。'; }
+    else message = d ? `あんぜんちたい。 HP+${d}。` : 'あんぜんちたい。 てきは ちかづけない。';
+    return;
+  }
   if (cv === 7) { stepsSince = 0; sfx('bossalarm'); message = 'ケイホウ! ソブリンが めざめた!'; start({ type: 'encounter', dur: 700, boss: 'B' }); return; }
   stepsSince++;
   if (stepsSince >= 4 && Math.random() < 0.12 + (stepsSince - 4) * 0.03) {
@@ -723,6 +793,82 @@ function drawInventory() {
   }
   drawWindow(8, 176, 240, 40);
   wrapText(inv.msg, 28).slice(0, 3).forEach((ln, i) => drawText(ln, 16, 182 + i * 11));
+}
+
+/* ===== ショップ (安全地帯のカベにある端末。正面で前進すると開く) ===== */
+// PRICE: ねだん(うるときは はんがく)。 STOCK: [id, ならびはじめる ティア]。 ティア = ゾーン番号(0〜5)。マーケットとタワーは +1 で いいものが ならぶ。
+const PRICE = { bar: 8, pack: 18, mega: 60, nano: 150, detox: 10, stim: 45, emp: 20, bigemp: 50, mag: 14, smoke: 14, flash: 18, adren: 40, barrier: 45, chip: 10,
+  pipe: 10, baton: 45, blade: 180, plasma: 520, jacket: 30, vest: 90, coat: 260, plate: 600, visor: 110, cell: 200, glove: 150, pistol: 100, smg: 160, shotgun: 280, rail: 700 };
+const STOCK = [['bar', 0], ['pack', 0], ['detox', 0], ['mag', 0], ['smoke', 0], ['baton', 0], ['jacket', 0],
+  ['emp', 1], ['flash', 1], ['vest', 1], ['visor', 1], ['smg', 1],
+  ['mega', 2], ['stim', 2], ['adren', 2], ['barrier', 2], ['blade', 2], ['glove', 2], ['cell', 2], ['shotgun', 2],
+  ['nano', 3], ['bigemp', 3], ['coat', 3],
+  ['plate', 4], ['plasma', 4], ['rail', 4]];
+const sellP = id => Math.max(1, Math.floor((PRICE[id] || 2) / 2));
+const ownedEq = id => EQ.includes(ITEMS[id].k) && (player.equip[ITEMS[id].k] === id || !!player.inv[id]);
+// いま つけている そうびより つよいか (アクセは しゅるいが ちがうので からのときだけ)
+const isUp = id => { const it = ITEMS[id], c = player.equip[it.k]; if (!c) return true; const st = { weapon: 'atk', armor: 'def', gun: 'pow' }[it.k]; return !!st && (it[st] || 0) > (ITEMS[c][st] || 0); };
+let shop = null;
+const shopTier = () => Math.min(5, curFloor + (ZONES[curFloor].type === 'plaza' ? 1 : 0));
+const shopList = () => shop.tab === 0 ? STOCK.filter(([, t]) => t <= shop.tier).map(([id]) => ({ id })) : Object.keys(player.inv).map(id => ({ id }));
+function openShop() {
+  keys.clear(); dirty = true; sfx('select');
+  shop = { tab: 0, cur: 0, tier: shopTier(), msg: 'いらっしゃいませ。 [Z]けってい [X]でる。 ひだり みぎで かう うる きりかえ。' };
+}
+function closeShop() { shop = null; dirty = true; sfx('cancel'); message = 'たんさくを つづける。'; }
+function shopBuy(id) {
+  const it = ITEMS[id], p = PRICE[id], m = t => { shop.msg = t; };
+  if (ownedEq(id)) return m('それは もう もっている。');
+  if (player.gold < p) { sfx('bump'); return m(`クレジットが たりない。 ひつよう:${p}`); }
+  player.gold -= p; give(id); sfx('item');
+  if (EQ.includes(it.k) && isUp(id)) { equip(id); return m(`${it.n}を かって そうびした! (-${p}CR)`); }
+  m(`${it.n}を かった。 (-${p}CR)${EQ.includes(it.k) ? ' そうびは [I]キーの もちもので。' : ''}`);
+}
+function shopSell(id) {
+  const v = sellP(id), n = ITEMS[id].n;
+  take(id); player.gold += v; sfx('item');
+  shop.msg = `${n}を うった。 (+${v}CR)`;
+}
+function shopKey(k) {
+  const ok = k === ' ' || k === 'enter' || k === 'z', back = ['x', 'escape', 'backspace', 'i', 'tab'].includes(k), l = shopList(), n = l.length;
+  if (['arrowleft', 'arrowright', 'a', 'd'].includes(k)) { shop.tab ^= 1; shop.cur = 0; sfx('cursor'); shop.msg = shop.tab ? 'うる ものを えらべ。 はんがくで ひきとる。' : 'かう ものを えらべ。'; }
+  else if (n && (k === 'arrowup' || k === 'w')) { shop.cur = (shop.cur + n - 1) % n; sfx('cursor'); }
+  else if (n && (k === 'arrowdown' || k === 's')) { shop.cur = (shop.cur + 1) % n; sfx('cursor'); }
+  else if (back) return closeShop();
+  else if (ok && n) { const id = l[shop.cur].id; if (shop.tab === 0) shopBuy(id); else shopSell(id); }
+  else if (ok) shop.msg = 'うれる ものが ない。';
+  shop.cur = Math.max(0, Math.min(shop.cur, shopList().length - 1)); dirty = true;
+}
+function drawShop() {
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 256, 224);
+  drawWindow(8, 8, 240, 40);
+  drawText(`ショップ Z${curFloor + 1}  CR:${player.gold}`, 16, 16);
+  drawText(`${shop.tab === 0 ? '[かう]' : ' かう '} ${shop.tab === 1 ? '[うる]' : ' うる '}  HP${player.hp}/${player.maxHp} AM:${player.ammo}`, 16, 29);
+  drawWindow(8, 52, 148, 120); drawWindow(160, 52, 88, 120);
+  const l = shopList(), R = 10, top = Math.min(Math.max(0, shop.cur - 4), Math.max(0, l.length - R));
+  if (!l.length) drawText('うれる ものが ない。', 22, 60);
+  l.slice(top, top + R).forEach((e, j) => {
+    const y = 60 + j * 11, pr = String(shop.tab === 0 ? PRICE[e.id] : sellP(e.id));
+    if (top + j === shop.cur) drawText('>', 14, y);
+    ctx.globalAlpha = shop.tab === 0 && (player.gold < PRICE[e.id] || ownedEq(e.id)) ? .45 : 1;   // かえない ものは うすく
+    drawText(ITEMS[e.id].n + (shop.tab === 1 ? ` x${player.inv[e.id]}` : ''), 22, y);
+    drawText(pr, 150 - pr.length * 8, y);
+    ctx.globalAlpha = 1;
+  });
+  const e = l[shop.cur], it = e && ITEMS[e.id];
+  if (it) {
+    const L = [it.n, `もってる:${(player.inv[e.id] || 0) + (player.equip[it.k] === e.id ? 1 : 0)}`];
+    STATN.forEach(([k, nm]) => { if (it[k]) L.push(`${nm}+${it[k]}`); });
+    if (shop.tab === 0 && EQ.includes(it.k)) {
+      const c = ITEMS[player.equip[it.k]] || {};
+      const df = STATN.map(([k, nm]) => [nm, (it[k] || 0) - (c[k] || 0)]).filter(x => x[1]).map(([nm, v]) => `${nm}${v > 0 ? '+' : ''}${v}`).join(' ');
+      L.push('いまとの さ', ...wrapText(df || 'かわらない', 9));
+    }
+    if (it.d) L.push(...wrapText(it.d, 9));
+    L.slice(0, 10).forEach((ln, i) => drawText(ln, 166, 60 + i * 11));
+  }
+  drawWindow(8, 176, 240, 40);
+  wrapText(shop.msg, 28).slice(0, 3).forEach((ln, i) => drawText(ln, 16, 182 + i * 11));
 }
 
 /* ===== 敵の性格と交渉 ===== */
@@ -1092,10 +1238,11 @@ function endBattle() {
 function gameOver() {
   battle = null;
   player.gold = Math.floor(player.gold / 2); player.hp = player.maxHp;
-  curFloor = 0; MAP = FLOORS[0]; explored = exploredAll[0];
-  player.x = START[0][0]; player.y = START[0][1]; stepsSince = 0; player.poison = 0; applyZone(); faceOpen();
+  const sp = player.safe;
+  curFloor = sp.f; MAP = FLOORS[sp.f]; explored = exploredAll[sp.f];
+  player.x = sp.x; player.y = sp.y; player.inSafe = true; stepsSince = 0; player.poison = 0; applyZone(); faceOpen();
   updateExplored();
-  message = '...';
+  message = 'あんぜんちたいで めを さました。 クレジットが はんぶんに なった...';
   dirty = true;
 }
 
@@ -1329,6 +1476,7 @@ const SFX = {
   smoke: SQ([50, 48, 46, 44, 42], 60, 70, 70),
   barrier: SQ([60, 67, 72, 79, 84, 91], 40, 60),
   pump: SQ([60, 64, 67, 72, 76, 79, 84], 35, 50, 100),
+  safe: SQ([67, 72, 76, 79], 60, 60, 80),
   type: [[0, 96, 10, 30]]
 };
 function sfx(n) {
@@ -1428,6 +1576,7 @@ window.addEventListener('keydown', e => {
   if (scene !== 'game') return;
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   const k = e.key.toLowerCase();
+  if (shop) { if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' ', 'enter', 'z', 'x', 'escape', 'backspace', 'tab', 'i'].includes(k)) e.preventDefault(); if (!e.repeat) shopKey(k); return; }
   if (inv) { if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' ', 'enter', 'z', 'x', 'escape', 'backspace', 'tab', 'i'].includes(k)) e.preventDefault(); if (!e.repeat) invKey(k); return; }
   if (!battle && !anim.active && (k === 'i' || k === 'tab')) { e.preventDefault(); openInv('field'); return; }
   if (battle) {
